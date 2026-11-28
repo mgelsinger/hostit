@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Reboots the server if a package update asked for it. Run by
+# hostit-reboot.timer in the weekly window. Does nothing otherwise.
+set -euo pipefail
+if [ -f /var/run/reboot-required ]; then
+	logger -t hostit "reboot required by package updates; rebooting in the weekly window"
+	systemctl reboot
+else
+	logger -t hostit "weekly window: no reboot needed"
+fi
