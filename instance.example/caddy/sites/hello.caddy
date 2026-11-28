@@ -1,0 +1,5 @@
+# The hello page, used to prove the edge works end to end.
+# One file like this per app. The name before the domain is the app's address.
+http://hello.{$HOSTIT_DOMAIN} {
+	reverse_proxy hello:8080
+}
