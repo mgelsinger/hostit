@@ -220,7 +220,8 @@ Order matters. The login goes in first, so no hostname is ever public.
 2. **Create the default-deny Access application.** A self-hosted application for the hostname `*.example.test`, with one Allow policy that admits only your own email address. Guides: <https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/> and, for the wildcard, <https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/>
 3. **Create the tunnel.** A remotely-managed tunnel with one public hostname: `*.example.test`, service `http://caddy:80`. Do not run the install command the dashboard offers. Copy only the token from it. Guide: <https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/>
 4. **Add the wildcard DNS record.** A proxied CNAME named `*` that points at `TUNNEL-ID.cfargotunnel.com`. Guide: <https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/dns/>
-5. **Encrypt the token into the instance repo.** With the token on your clipboard, in the instance folder:
+5. **The public page, if your instance has `caddy/sites/site.caddy`.** Add a second public hostname to the tunnel: the bare domain `example.test`, service `http://caddy:80`, and a proxied CNAME named `@` to the same `TUNNEL-ID.cfargotunnel.com`. The wildcard Access application does not cover the bare domain, so this one name is public. That is the point: it serves static files from the instance's `site/` folder and nothing else. Do not add `www` or any other name outside the wildcard.
+6. **Encrypt the token into the instance repo.** With the token on your clipboard, in the instance folder:
 
    PowerShell on Windows:
 
@@ -247,7 +248,7 @@ sudo hostit bootstrap --skip-upgrade    # fetches the commit with the token
 sudo hostit edge up
 ```
 
-Success: three containers, all `healthy`. For cloudflared, healthy means it holds a live connection to Cloudflare.
+Success: four containers, all `healthy`: cloudflared, caddy, hello and site. For cloudflared, healthy means it holds a live connection to Cloudflare.
 
 If cloudflared does not turn healthy, `sudo hostit edge logs cloudflared` shows why. A wrong or stale token is the usual cause.
 
@@ -271,6 +272,7 @@ Then three checks only a person can do:
 
 - [ ] Open `https://hello.example.test` in a private browser window. You get the Access login. Enter your email, receive a code, and the hello page appears.
 - [ ] Try the login with an email address that is not on the list. No code arrives.
+- [ ] If you have a public page: open `https://example.test` in the same private window. It appears with no login.
 - [ ] Log in on the panel's VNC console once more. It still works.
 
 Success: both verify runs end with `0 failed`, and all three boxes are ticked.

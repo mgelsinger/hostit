@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Manage the edge stack: cloudflared, Caddy and the hello page.
+# Manage the edge stack: cloudflared, Caddy, the hello page and the public page.
 #
 # Usage: hostit edge up|down|status|logs
 #

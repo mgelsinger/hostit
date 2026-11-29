@@ -17,14 +17,14 @@ By `test/unit.sh` (39 checks) and `test/integration/run.sh` (40 checks), the sec
 - After lockdown: SSH is closed on the public address, a full scan of all 65535 TCP ports finds nothing open, and a container port published by mistake is not reachable.
 - The firewall, the tunnel and the decrypted secrets come back after a reboot, with secrets ready before Docker starts.
 - The server checks out only commits signed by the listed key. Unsigned commits and commits signed by another key are refused, and the `hostit` command will not run from an unsigned checkout.
-- The edge stack: Caddy routes the hello hostname and answers 404 for others, the internal network has no way out, and all three containers run non-root, read-only, with no capabilities.
+- The edge stack: Caddy routes the hello hostname and the bare domain's public page, answers 404 for others including www, the internal network has no way out, and all four containers run non-root, read-only, with no capabilities.
 - Every server check fails when the thing it guards is broken on purpose, and passes again when it is put back.
 
 ## Not verified yet
 
 These need the real server and real accounts:
 
-- The Cloudflare side: the tunnel connecting, the Access login, the wildcard default-deny application, and the two outside checks that test them. In the test, cloudflared starts and reads its token but cannot reach Cloudflare.
+- The Cloudflare side: the tunnel connecting, the public page reachable at the bare domain, the Access login, the wildcard default-deny application, and the two outside checks that test them. In the test, cloudflared starts and reads its token but cannot reach Cloudflare.
 - Kernel WireGuard. The test used the userspace implementation.
 - The swap file and time sync. Containers allow neither, so the test skips both.
 - The hosting panel's own firewall and VNC console.

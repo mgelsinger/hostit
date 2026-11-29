@@ -209,6 +209,9 @@ expect_ok "the tunnel token was decrypted into memory for cloudflared" docker ex
 expect_ok "caddy is healthy" docker exec "$VPS" bash -c 'docker ps --filter name=hostit-edge-caddy --format "{{.Status}}" | grep -F "(healthy)"'
 expect_ok "hello is healthy" docker exec "$VPS" bash -c 'docker ps --filter name=hostit-edge-hello --format "{{.Status}}" | grep -F "(healthy)"'
 expect_ok "caddy routes the hello hostname to the hello page" docker exec "$VPS" docker run --rm --network hostit-edge_proxy --entrypoint sh "${CADDY%@*}" -c 'wget -q -O - --header "Host: hello.example.test" http://caddy/ | grep -F "The edge works"'
+expect_ok "site is healthy" docker exec "$VPS" bash -c 'docker ps --filter name=hostit-edge-site --format "{{.Status}}" | grep -F "(healthy)"'
+expect_ok "caddy routes the bare domain to the public page" docker exec "$VPS" docker run --rm --network hostit-edge_proxy --entrypoint sh "${CADDY%@*}" -c 'wget -q -O - --header "Host: example.test" http://caddy/ | grep -F "The public page"'
+expect_ok "caddy does not serve the public page for www" docker exec "$VPS" docker run --rm --network hostit-edge_proxy --entrypoint sh "${CADDY%@*}" -c '! wget -q -O - --header "Host: www.example.test" http://caddy/ 2>/dev/null | grep -F "The public page"'
 expect_fail "caddy answers 404 for any other hostname" docker exec "$VPS" docker run --rm --network hostit-edge_proxy --entrypoint sh "${CADDY%@*}" -c 'wget -q -O /dev/null --header "Host: other.example.test" http://caddy/'
 expect_fail "the proxy network has no way out to the internet" docker exec "$VPS" docker run --rm --network hostit-edge_proxy --entrypoint sh "${CADDY%@*}" -c 'nc -z -w 4 1.1.1.1 443'
 

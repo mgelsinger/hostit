@@ -18,3 +18,4 @@ One dated line per decision, with the reason and the alternative that lost. Newe
 | 2026-11-27 | The server pulls with read-only deploy keys and checks out only signed commits | Nothing outside holds a key to the server, and a stolen GitHub login cannot ship code | A CI job that connects in to deploy |
 | 2026-11-27 | Plain WireGuard for the private side | No account and no outside service | Tailscale |
 | 2026-11-27 | Cloudflare Tunnel and Access for the public side | No open web ports, and login happens before traffic reaches the server | Caddy with its own certificates and a self-hosted login |
+| 2026-11-29 | One public page at the bare domain, static files only, served by its own read-only container | Guests need something to see without an account, and the wildcard Access application still covers every other name | Making an app public, or a second Access policy that bypasses login for chosen names |

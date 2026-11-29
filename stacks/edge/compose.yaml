@@ -84,6 +84,27 @@ services:
       retries: 3
       start_period: 5s
 
+  # The public page at the bare domain, from the instance folder's site/.
+  site:
+    <<: *hardened
+    image: ${HOSTIT_CADDY_IMAGE:?set HOSTIT_CADDY_IMAGE in images.conf}
+    user: "10003:10003"
+    command: ["caddy", "file-server", "--root", "/srv", "--listen", ":8080"]
+    volumes:
+      - ${HOSTIT_INSTANCE_DIR:?}/site:/srv:ro
+    tmpfs:
+      - /data:uid=10003,gid=10003,mode=0700
+      - /config:uid=10003,gid=10003,mode=0700
+    networks:
+      - proxy
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
 networks:
   # cloudflared only: the way out to Cloudflare.
   egress: {}

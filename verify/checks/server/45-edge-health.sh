@@ -5,7 +5,7 @@
 run_check() {
 	local svc state
 	need docker
-	for svc in cloudflared caddy hello; do
+	for svc in cloudflared caddy hello site; do
 		state="$(docker ps --filter label=com.docker.compose.project=hostit-edge \
 			--filter "label=com.docker.compose.service=$svc" \
 			--format '{{.Status}}' 2>/dev/null | head -n 1)"
@@ -15,5 +15,5 @@ run_check() {
 		*) problem "$svc is not healthy: $state" ;;
 		esac
 	done
-	finish "cloudflared, caddy and hello are running and healthy"
+	finish "cloudflared, caddy, hello and site are running and healthy"
 }
