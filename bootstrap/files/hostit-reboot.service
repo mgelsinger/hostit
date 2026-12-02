@@ -1,0 +1,7 @@
+# Managed by hostit bootstrap.
+[Unit]
+Description=Hostit: reboot if a package update asked for one
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hostit-reboot-if-required

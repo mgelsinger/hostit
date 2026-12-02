@@ -1,0 +1,7 @@
+# Nothing instance-specific belongs in this repo. Keep stray local files out.
+*.log
+.DS_Store
+Thumbs.db
+/instance/
+*.key
+*.age.tmp

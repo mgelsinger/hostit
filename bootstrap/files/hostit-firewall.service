@@ -1,0 +1,18 @@
+# Managed by hostit lockdown.
+# Loads the hostit firewall table early in boot. The table is hostit's own;
+# loading it never touches the rules Docker manages.
+[Unit]
+Description=Hostit: firewall table
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/hostit/firewall.nft
+ExecReload=/usr/sbin/nft -f /etc/hostit/firewall.nft
+
+[Install]
+WantedBy=sysinit.target

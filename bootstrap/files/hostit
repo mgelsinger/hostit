@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# hostit: one entry point for the scripts in the verified product checkout.
+# It refuses to run anything from a checkout whose commit is not signed by a
+# key in /etc/hostit/allowed_signers.
+set -euo pipefail
+
+usage() {
+	cat <<'USAGE'
+Usage: hostit COMMAND [ARGS]
+
+  verify --on-server         run the server checks
+  bootstrap [--check]        rerun stage 1 from the verified checkout
+  lockdown                   run stage 2, the firewall
+  edge up|down|status|logs   manage the edge stack (tunnel, Caddy, hello)
+  secrets                    decrypt the instance secrets into memory again
+USAGE
+}
+
+[ -r /etc/hostit/paths.conf ] || {
+	echo "hostit: this server is not bootstrapped yet" >&2
+	exit 1
+}
+# shellcheck disable=SC1091
+. /etc/hostit/paths.conf
+
+verified() {
+	git -C "$1" \
+		-c gpg.format=ssh \
+		-c gpg.ssh.program=ssh-keygen \
+		-c gpg.ssh.allowedSignersFile=/etc/hostit/allowed_signers \
+		verify-commit HEAD >/dev/null 2>&1
+}
+
+run() {
+	local script="$1"
+	shift
+	verified "$HOSTIT_PRODUCT_DIR" || {
+		echo "hostit: the product checkout is not on a signed commit; refusing to run it" >&2
+		exit 1
+	}
+	exec "$HOSTIT_PRODUCT_DIR/$script" "$@"
+}
+
+cmd="${1:-}"
+[ "$#" -gt 0 ] && shift
+case "$cmd" in
+verify) run verify/verify.sh "$@" ;;
+bootstrap) run bootstrap/bootstrap.sh "$@" ;;
+lockdown) run bootstrap/lockdown.sh "$@" ;;
+edge) run stacks/edge/edge.sh "$@" ;;
+secrets) exec /usr/local/sbin/hostit-secrets "$@" ;;
+-h | --help | help | "") usage ;;
+*)
+	usage >&2
+	exit 2
+	;;
+esac

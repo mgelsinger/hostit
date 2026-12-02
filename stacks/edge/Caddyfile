@@ -1,0 +1,24 @@
+# hostit edge: Caddy routes each hostname to its app.
+#
+# TLS ends at Cloudflare, and only cloudflared can reach this container, so
+# Caddy speaks plain HTTP on the internal network and manages no certificates.
+# One site file per app lives in the instance folder under caddy/sites/.
+
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+# For the container health check only.
+:8081 {
+	respond /healthz "ok" 200
+	respond 404
+}
+
+import /etc/caddy/sites/*.caddy
+
+# Any hostname without a site file.
+:80 {
+	respond "Not found" 404
+}

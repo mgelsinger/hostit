@@ -1,0 +1,113 @@
+# hostit edge stack: the only way traffic reaches this server's apps.
+#
+#   internet -> Cloudflare (login) -> cloudflared -> caddy -> app
+#
+# cloudflared dials out to Cloudflare, so nothing here publishes a port.
+# Start it with "hostit edge up", which decrypts the tunnel token first.
+
+name: hostit-edge
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 128
+
+services:
+  cloudflared:
+    <<: *hardened
+    image: ${HOSTIT_CLOUDFLARED_IMAGE:?set HOSTIT_CLOUDFLARED_IMAGE in images.conf}
+    user: "65532:65532"
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:20241", "run"]
+    environment:
+      # The token is read from a file that exists only in memory.
+      TUNNEL_TOKEN_FILE: /run/secrets/edge/tunnel-token
+    volumes:
+      - /run/hostit/secrets/edge:/run/secrets/edge:ro
+    networks:
+      - egress
+      - proxy
+    mem_limit: 128m
+    depends_on:
+      caddy:
+        condition: service_healthy
+    healthcheck:
+      # Healthy means at least one live connection to Cloudflare.
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:20241", "ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  caddy:
+    <<: *hardened
+    image: ${HOSTIT_CADDY_IMAGE:?set HOSTIT_CADDY_IMAGE in images.conf}
+    user: "10001:10001"
+    environment:
+      HOSTIT_DOMAIN: ${HOSTIT_DOMAIN:?set HOSTIT_DOMAIN in instance.conf}
+    volumes:
+      - ${HOSTIT_PRODUCT_DIR:?}/stacks/edge/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${HOSTIT_INSTANCE_DIR:?}/caddy/sites:/etc/caddy/sites:ro
+    tmpfs:
+      - /data:uid=10001,gid=10001,mode=0700
+      - /config:uid=10001,gid=10001,mode=0700
+    networks:
+      - proxy
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  hello:
+    <<: *hardened
+    image: ${HOSTIT_CADDY_IMAGE:?set HOSTIT_CADDY_IMAGE in images.conf}
+    user: "10002:10002"
+    command: ["caddy", "file-server", "--root", "/srv", "--listen", ":8080"]
+    volumes:
+      - ${HOSTIT_PRODUCT_DIR:?}/stacks/edge/hello:/srv:ro
+    tmpfs:
+      - /data:uid=10002,gid=10002,mode=0700
+      - /config:uid=10002,gid=10002,mode=0700
+    networks:
+      - proxy
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  # The public page at the bare domain, from the instance folder's site/.
+  site:
+    <<: *hardened
+    image: ${HOSTIT_CADDY_IMAGE:?set HOSTIT_CADDY_IMAGE in images.conf}
+    user: "10003:10003"
+    command: ["caddy", "file-server", "--root", "/srv", "--listen", ":8080"]
+    volumes:
+      - ${HOSTIT_INSTANCE_DIR:?}/site:/srv:ro
+    tmpfs:
+      - /data:uid=10003,gid=10003,mode=0700
+      - /config:uid=10003,gid=10003,mode=0700
+    networks:
+      - proxy
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+networks:
+  # cloudflared only: the way out to Cloudflare.
+  egress: {}
+  # cloudflared, caddy and the apps behind it. No route to the internet.
+  proxy:
+    internal: true

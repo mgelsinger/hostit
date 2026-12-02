@@ -1,0 +1,5 @@
+# The public page at the bare domain. Static files only, and the one
+# hostname that is not behind the Cloudflare Access login.
+http://{$HOSTIT_DOMAIN} {
+	reverse_proxy site:8080
+}

@@ -1,0 +1,44 @@
+#!/usr/sbin/nft -f
+# Managed by hostit lockdown. Do not edit by hand.
+#
+# This file owns one table, "inet hostit", and nothing else. It never uses
+# "flush ruleset", because that would also wipe the rules Docker manages.
+
+table inet hostit
+delete table inet hostit
+
+table inet hostit {
+	chain input {
+		type filter hook input priority filter; policy drop;
+
+		ct state established,related accept
+		ct state invalid drop
+		iifname "lo" accept
+
+		# Error messages that keep connections working, such as path MTU
+		# discovery, and the neighbor discovery IPv6 cannot run without.
+		ip protocol icmp icmp type { destination-unreachable, time-exceeded, parameter-problem } accept
+		meta l4proto ipv6-icmp icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
+
+		# WireGuard is the only public listener.
+		udp dport @WG_PORT@ accept
+
+		# Admin traffic arrives through the tunnel and nowhere else.
+		iifname "wg0" tcp dport 22 accept
+		iifname "wg0" icmp type echo-request accept
+	}
+
+	chain forward {
+		type filter hook forward priority filter - 10; policy accept;
+
+		# The container fence. Nothing is routed into or out of the tunnel,
+		# so a container can never reach an admin device or the backup vault.
+		iifname "wg0" counter drop
+		oifname "wg0" counter drop
+
+		# A second lock on the "no published ports" rule. If a Compose file
+		# ever gains a "ports:" line by mistake, the port still does not open.
+		# Apps are reached through the tunnel and Caddy, never directly.
+		ct status dnat counter drop
+	}
+}

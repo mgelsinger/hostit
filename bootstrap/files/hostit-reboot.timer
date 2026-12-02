@@ -1,0 +1,10 @@
+# Managed by hostit bootstrap.
+[Unit]
+Description=Hostit: weekly reboot window
+
+[Timer]
+OnCalendar=@ONCALENDAR@
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target
