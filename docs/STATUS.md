@@ -1,10 +1,12 @@
 # Status
 
-Last updated: 2026-11-27, end of the Phase 1 build session.
+Last updated: 2026-12-04, after the first real install.
 
 ## Where things stand
 
-Phase 1 is written and tested in containers. It has not yet run on the real server. The owner's steps in `docs/runbook-phase-1.md` are next.
+Phase 1 runs on a real server. The owner worked through `docs/runbook-phase-1.md` on 2026-12-01 to 2026-12-04, on a VPS with Ubuntu 24.04 and a domain on Cloudflare. `verify.sh --on-server` passed 10 of 10 and `verify.sh --from-outside` passed 7 of 7, including the full port scan. The owner signed in through the Access login with an emailed code and reached the hello page.
+
+The rebuild proof (step 15) was not done. The owner chose to skip it because it needs the hosting panel, the root password, new deploy keys and the tunnel token again. Recovery time is therefore unmeasured.
 
 ## Verified
 
@@ -20,16 +22,34 @@ By `test/unit.sh` (39 checks) and `test/integration/run.sh` (40 checks), the sec
 - The edge stack: Caddy routes the hello hostname and the bare domain's public page, answers 404 for others including www, the internal network has no way out, and all four containers run non-root, read-only, with no capabilities.
 - Every server check fails when the thing it guards is broken on purpose, and passes again when it is put back.
 
+On the real server, 2026-12-04:
+
+- The Cloudflare side: cloudflared connects and turns healthy, the bare domain serves the public page with no login, and the hello hostname, `www` and a made-up hostname all go to the Access login.
+- Kernel WireGuard, the swap file and time sync (all inside `60-system-baseline`).
+- The clone over SSH with real read-only deploy keys, with signature checks on both repos.
+- Lockdown's rollback: an unconfirmed run removed its rules after three minutes, as designed. A second run was confirmed and kept.
+- The tunnel and SSH over WireGuard come back after a reboot.
+- `verify.sh --from-outside` from WSL on Windows, run as root in an Ubuntu 24.04 distribution with `nmap`, `curl` and `dnsutils`.
+- The untouched-domain check: the other domain's nameservers matched the recorded baseline.
+
 ## Not verified yet
 
-These need the real server and real accounts:
+- The rebuild proof, and with it the recovery kit used in anger.
+- The hosting panel's own firewall. The provider used has none, so that second layer is absent.
+- The firewall surviving a reboot on the real server. Lockdown ran after the only reboot so far.
+- An address off the Access list receiving no code. The policy lists one address only.
 
-- The Cloudflare side: the tunnel connecting, the public page reachable at the bare domain, the Access login, the wildcard default-deny application, and the two outside checks that test them. In the test, cloudflared starts and reads its token but cannot reach Cloudflare.
-- Kernel WireGuard. The test used the userspace implementation.
-- The swap file and time sync. Containers allow neither, so the test skips both.
-- The hosting panel's own firewall and VNC console.
-- `verify.sh --from-outside` run from WSL on Windows.
-- The clone over SSH with real deploy keys. The test puts signed checkouts in place by hand.
+## Lessons from the first install
+
+These are gaps in the runbook, not in the scripts:
+
+- **age 1.4 makes post-quantum keys by default.** Ubuntu 24.04's age cannot use them, so the owner's key must be made with `age-keygen -pq=false`. Step 4 should say so.
+- **Git for Windows signs with its own `ssh-keygen`, which rejected a correct passphrase** in the desktop terminal. Setting `gpg.ssh.program` to the Windows OpenSSH `ssh-keygen.exe` fixed it. Step 4 should set it on Windows.
+- **Signing needs an allowed-signers file** for `git log --show-signature` to name the key. Step 4 should create it.
+- **Cloudflare's Zero Trust Free plan asks for a payment method at sign-up**, and picks a random team name. Step 12 should warn about both.
+- **The tunnel dashboard now has Routes, then Published application,** and creates the proxied CNAMEs itself. Step 12's manual DNS records are no longer needed.
+- **A first SSH connection can time out at the host key question** if it waits longer than the server's login grace time. Retrying works.
+- **A Windows ssh-agent holding the admin key** made the later steps much smoother, for the owner and for agents. Worth suggesting in step 4. The signing key should stay out of it.
 
 ## Known limits
 
@@ -39,6 +59,6 @@ These need the real server and real accounts:
 
 ## Next
 
-1. The owner works through the runbook, including the rebuild proof.
+1. Fold the lessons above into `docs/runbook-phase-1.md`.
 2. Phase 2: the backup vault on the NAS, the nightly job, the recovery kit check and the first restore drill.
 3. In parallel: the Watch It accounts change request.
