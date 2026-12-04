@@ -4,6 +4,7 @@ One dated line per decision, with the reason and the alternative that lost. Newe
 
 | Date | Decision | Why | Alternative that lost |
 | --- | --- | --- | --- |
+| 2026-12-04 | App images are built by CI in each app's repo, and the server pulls them by the digest a signed commit names | Every image arrives the same way, the server gains no build tools, digest pinning holds for apps, and a rebuild is a pull. A pin command checks where an image came from before the owner signs. Details in `docs/apps.md` | Building on the server from signed source: the strongest link from signature to running code, but it makes the production server a build machine, leaves no digest to pin, and makes a rebuild slow |
 | 2026-11-27 | The firewall also drops traffic to published container ports | Published ports bypass the input rules. This makes "no `ports:` lines" hold even after a mistake | Relying on the Compose rule and the check alone |
 | 2026-11-27 | Secrets are plain age files, decrypted into `/run` by a unit that runs before Docker | age is in Ubuntu's signed apt repository. A token passed as an environment variable is written to disk in Docker's container config | SOPS with age: SOPS is not packaged for Ubuntu 24.04, so it would mean a root-run binary fetched from a release page |
 | 2026-11-27 | The settings file is `instance.conf`, not `instance.env` | It holds no secrets, and tools and agent rules commonly treat `.env` files as secret and refuse to read them | `instance.env` |

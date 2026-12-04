@@ -63,7 +63,7 @@ test/integration/run.sh   # a throwaway server and home machine in Docker
 
 ## More
 
-- `docs/apps.md`: the proposed design for adding apps, not built yet
+- `docs/apps.md`: the design for adding apps, not built yet
 - `docs/threat-model.md`: what this defends against and what it accepts
 - `docs/recovery-kit.md`: what to keep offline so you can rebuild
 - `docs/DECISIONS.md`: why things are the way they are

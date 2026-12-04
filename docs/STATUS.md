@@ -60,6 +60,6 @@ These are gaps in the runbook, not in the scripts:
 ## Next
 
 1. Fold the lessons above into `docs/runbook-phase-1.md`.
-2. Phase 1.5: apps. `docs/apps.md` is a proposed design for how an app goes from a repo to a name under the domain: the contract an image must meet, one folder per app in the instance repo, `hostit deploy`, and images built in CI and pulled by digest. Nothing in it is built. It waits on the owner's answer about how images are built. Until Phase 2 is done it would run only apps that hold no data worth keeping.
+2. Phase 1.5: apps. `docs/apps.md` is the design for how an app goes from a repo to a name under the domain: the contract an image must meet, one folder per app in the instance repo, `hostit deploy`, and images built in CI and pulled by digest. The owner accepted the image route on 2026-12-04. Nothing in it is built: the work list is at the end of that document. Until Phase 2 is done it would run only apps that hold no data worth keeping.
 3. Phase 2: the backup vault on the NAS, the nightly job, the recovery kit check and the first restore drill. Its backup set is the per-app data folders that Phase 1.5 defines.
 4. In parallel: the Watch It accounts change request.

@@ -1,6 +1,6 @@
 # Apps: from a repo to a name under the domain
 
-Status: proposed design, written 2026-12-04. Nothing in this document is built yet. Phase 1 ends at the edge stack and a hello page. This is the plan for the step after it, called Phase 1.5 here, and how it fits with Phase 2 (backups) and Phase 3 (image updates).
+Status: design, written 2026-12-04. The owner accepted the image route (built in CI, pulled by digest) the same day. Nothing in this document is built yet. Phase 1 ends at the edge stack and a hello page. This is the plan for the step after it, called Phase 1.5 here, and how it fits with Phase 2 (backups) and Phase 3 (image updates).
 
 The goal is that adding an app is one signed commit to the instance repo and one command on the server. No DNS change, no tunnel change, no Cloudflare change, no new key.
 
@@ -112,7 +112,7 @@ The owner runs it over SSH through WireGuard after pushing. A timer that polls f
 
 ## How an image gets built and reaches the server
 
-This was the open question. Three ways were compared.
+This was the open question. Three ways were compared, and the owner chose the recommended one on 2026-12-04.
 
 | | A. Build on the server | B. Build in CI, pull by digest | C. Build at home, pull by digest |
 | --- | --- | --- | --- |
@@ -125,7 +125,7 @@ This was the open question. Three ways were compared.
 | Rebuild after losing the server | Every app must build again before anything serves | Pull and start | Pull and start |
 | Needs the owner's machine | No | No | Yes, for every release |
 
-**Recommended: the server only ever pulls by digest (B and C share that), and CI is the default builder.**
+**Chosen: the server only ever pulls by digest (B and C share that), and CI is the default builder.**
 
 - The rule the server follows stays the one it has today: run exactly the image a signed commit names. Apps, the edge images and third-party images all arrive the same way, so there is one path to check and one to automate in Phase 3.
 - Nothing outside gains a key to the server, and the server gains no build tools.
