@@ -27,7 +27,7 @@ If you plan to serve public static apps, add one line to `caddy/sites/site.caddy
 import /etc/caddy/sites/*.public
 ```
 
-`instance.example/caddy/sites/site.caddy` shows it in place. Without that line a public app still deploys and reports healthy, and its path is answered by the public page instead.
+`instance.example/caddy/sites/site.caddy` shows it in place. Without that line `hostit deploy` refuses a public app, because nothing would send requests to it.
 
 On Windows, run the scripts under `home/` in Git Bash, with paths written as `/d/...` or `D:/...`. A bare `bash` in PowerShell starts WSL.
 
@@ -117,7 +117,7 @@ In the instance folder, from a clone of the product repo:
 
 That writes `apps/notes/app.conf` and `caddy/sites/notes.caddy`. Open `app.conf` and set what applies:
 
-- `HOSTIT_APP_HEALTH`: a path that answers without a login.
+- `HOSTIT_APP_HEALTH`: a path that answers without a login. hostit asks for it from the Caddy container with the app's own address as the Host, `notes.example.test` here, so an app that checks the Host header must be told that name in its settings.
 - `HOSTIT_APP_MEMORY`: the most it may use.
 - `HOSTIT_APP_DATA`: where the image keeps what it must not lose. Until backups exist (Phase 2), hostit refuses an app with data unless you also set `HOSTIT_APP_DATA_DISPOSABLE="yes"`, which is a promise that losing it is fine.
 - `HOSTIT_APP_EGRESS`: `yes` only if the app must reach the internet.
@@ -210,7 +210,9 @@ The server needs a credential that can read your packages and nothing else.
 | --- | --- |
 | `refused: NAME: ...` and "Nothing was changed" | The commit breaks a rule. The message names it. Fix it in the instance repo and deploy again. The server went back to the commit it had before |
 | `refused: caddy: the site files do not load` | A site file has a mistake. Every app would have gone down with it, so nothing was touched |
+| `refused: NAME: no route in the site files sends requests to NAME:PORT` | The app would have started with nothing leading to it. Make the name and the port in its site file match `app.conf`. For a public app, also check that the bare domain's site file has the `import /etc/caddy/sites/*.public` line from "Once per server" |
+| `refused: caddy: the site files load, but their routes could not be listed` | Not a mistake in the commit. A throwaway container on the server did not run. Deploy again, and if it repeats, look at Docker on the server |
 | `could not pull its image` | A private image without the credential above, a digest that was deleted from the registry, or an image not built for `linux/amd64` |
-| `no answer on /healthz` | The app started but does not answer. `sudo hostit app logs NAME` shows why. Check the port and the health path in `app.conf` |
+| `no answer on /healthz` | The app started but does not answer. `sudo hostit app logs NAME` shows why. Check the port and the health path in `app.conf`, and if the app checks the Host header, that its settings name the address it is served at |
 | `did not start` | Usually the read-only filesystem or the user ID. Go back to step 1 and run it with the same flags |
 | `the edge stack did not come up healthy` | The tunnel is down. `sudo hostit edge logs cloudflared`. The apps themselves may be fine |

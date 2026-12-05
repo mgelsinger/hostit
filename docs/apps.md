@@ -1,6 +1,6 @@
 # Apps: from a repo to a name under the domain
 
-Status: built, 2026-12-04, and not yet used on a real server. The section "What was built, and what was not" near the end says where the code differs from the first design. `docs/runbook-apps.md` has the steps.
+Status: built, and in use on a real server since 2026-12-04. `docs/STATUS.md` says what has and has not been through it. The section "What was built, and what was not" near the end says where the code differs from the first design. `docs/runbook-apps.md` has the steps.
 
 Phase 1 ends at the edge stack and a hello page. This is the step after it, called Phase 1.5 here, and how it fits with Phase 2 (backups) and Phase 3 (image updates).
 
@@ -35,7 +35,7 @@ An app is one container image. hostit will run it only if all of this holds. Eac
 
 An app that cannot meet the contract does not run on hostit. There is no exceptions list. A third-party image is held to the same contract as one of the owner's own.
 
-The image needs no shell, no `curl` and no health check of its own. hostit asks the health path from the Caddy container, the one thing that can reach the app.
+The image needs no shell, no `curl`, no health check of its own and no handling of stop signals: hostit gives every app a small first process that passes signals on, so an app that ignores them still stops at once. hostit asks the health path from the Caddy container, the one thing that can reach the app. The request carries the Host a visitor's request would, `NAME.example.test` or the bare domain for a public app, so an app that answers only to its own name is asked by that name.
 
 Two things an app may rely on:
 
@@ -114,9 +114,9 @@ sudo hostit deploy
 It does, in order:
 
 1. Fetch both repos and move to the newest commits, only if they are signed by a listed key. This is the existing `sync_repo`.
-2. Check everything before changing anything: the settings files, every `app.conf`, the rules between apps (no shared user or group ID, the memory budget, the data gate, every listed secret present), and the site files, which are loaded by the same Caddy image that will serve them. If any check fails, or a commit is refused, deploy says why, puts the instance checkout back on the commit it had before, and stops.
+2. Check everything before changing anything: the settings files, every `app.conf`, the rules between apps (no shared user or group ID, the memory budget, the data gate, every listed secret present), and the site files, which are loaded by the same Caddy image that will serve them. Every app must be the target of a route in what was loaded, so an app whose file nothing imports, or whose site file names the wrong port, is refused. If any check fails, or a commit is refused, deploy says why, puts the instance checkout back on the commit it had before, and stops.
 3. Decrypt secrets.
-4. Join Caddy to the network of each app, and restart it if a site file changed.
+4. Join Caddy to the network of each app. When an app was added or removed this remakes Caddy, and the new Caddy reads the site files as it starts. When only a site file changed, restart Caddy. Either one pauses every name once, for a few seconds. A deploy that changes neither leaves Caddy alone.
 5. Stop apps whose folder is gone.
 6. For each folder under `apps/`: make the data folder, pull the image by its digest, start or update the container, and wait for its health path to answer.
 7. Run `hostit verify --on-server` and print one line per app.

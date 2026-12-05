@@ -24,7 +24,7 @@ run_check() {
 			problem "$name is not running"
 		elif [ "${running#* }" != "${HOSTIT_APP_IMAGE:-}" ]; then
 			problem "$name does not run the image its app.conf pins"
-		elif ! app_healthy "$name" "${HOSTIT_APP_PORT:-0}" "${HOSTIT_APP_HEALTH:-/}"; then
+		elif ! app_healthy "$name" "${HOSTIT_APP_PORT:-0}" "${HOSTIT_APP_HEALTH:-/}" "$(app_host "$name")"; then
 			problem "$name does not answer on ${HOSTIT_APP_HEALTH:-/}"
 		fi
 		if [ -n "$HOSTIT_APP_DATA" ] && [ "$HOSTIT_APP_DATA_DISPOSABLE" != yes ] && ! backups_ready; then

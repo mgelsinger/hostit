@@ -274,7 +274,9 @@ expect_grep "SSH works over the tunnel" '^PASS +30-ssh-over-wireguard' "$W/verif
 say "apps: three sample apps from one signed commit"
 # The sample apps are the pinned Caddy image, which serves a page on port 80
 # when started with no arguments. "echo" keeps its own Caddyfile in its data
-# folder, so it can answer with the identity header it was given.
+# folder, so it can answer with the identity header it was given. It answers
+# only to its own name, as an app that checks the Host header does, so it is
+# healthy only if the health request carries that name.
 push_instance() { # MESSAGE: sign what is in $W/inst and move the server's checkout to it
 	# The checkout moves with git, as a real fetch does. Replacing the folder
 	# would pull the mounted site folders out from under the running containers.
@@ -306,7 +308,7 @@ sample_app walk 10103 'HOSTIT_APP_PUBLIC_PATH="/walk"'
 printf 'http://notes.{$HOSTIT_DOMAIN} {\n\timport hostit_app notes 80\n}\n' >"$I/caddy/sites/notes.caddy"
 printf 'http://echo.{$HOSTIT_DOMAIN} {\n\timport hostit_app echo 80\n}\n' >"$I/caddy/sites/echo.caddy"
 printf 'import hostit_public walk 80 /walk\n' >"$I/caddy/sites/walk.public"
-printf ':80 {\n\trespond "user=[{http.request.header.X-Hostit-User}]"\n}\n' >"$W/echo.Caddyfile"
+printf 'http://echo.example.test {\n\trespond "user=[{http.request.header.X-Hostit-User}]"\n}\n:80 {\n\trespond "wrong name" 421\n}\n' >"$W/echo.Caddyfile"
 docker exec "$VPS" install -d -m 700 -o 10102 -g 10102 /srv/hostit/data/echo
 docker cp "$W/echo.Caddyfile" "$VPS:/srv/hostit/data/echo/Caddyfile" >/dev/null
 docker exec "$VPS" chown 10102:10102 /srv/hostit/data/echo/Caddyfile
@@ -323,7 +325,11 @@ done
 expect_grep "the container baseline holds for the apps too" '^PASS +40-containers' "$W/deploy1.log"
 expect_grep "each app is on its own network" '^PASS +42-app-networks +3 app' "$W/deploy1.log"
 expect_grep "each app runs its pinned image and is healthy" '^PASS +46-apps +3 app' "$W/deploy1.log"
-expect_fail "deploy waits for the restarted Caddy before it runs the checks" grep -F 'caddy is not healthy' "$W/deploy1.log"
+expect_fail "deploy waits for Caddy before it runs the checks" grep -F 'caddy is not healthy' "$W/deploy1.log"
+expect_grep "adding apps starts Caddy again, to join their networks" 'change: the edge stack started Caddy again' "$W/deploy1.log"
+expect_fail "and only once: it is not restarted for the routes as well" grep -F 'restarted Caddy' "$W/deploy1.log"
+expect_fail "an app that answers only to its own name refuses any other" docker exec "$VPS" docker exec hostit-edge-caddy-1 wget -q -T 4 -O /dev/null http://echo:80/
+expect_ok "each app has a small first process that passes signals on" docker exec "$VPS" bash -c '[ "$(docker inspect --format "{{.HostConfig.Init}}" hostit-app-notes)" = true ]'
 expect_ok "caddy routes an app's name to the app" via_caddy notes.example.test /
 expect_ok "a public app is served as a path under the bare domain" via_caddy example.test /walk/
 via_caddy example.test / >"$W/bare.out" 2>&1
@@ -333,9 +339,9 @@ expect_grep "the app is told who signed in" '^user=\[pat@example\.test\]$' "$W/e
 via_caddy echo.example.test / "X-Hostit-User: forged@example.test" >"$W/echo-b.out" 2>&1
 expect_grep "an identity header sent by the client is replaced" '^user=\[\]$' "$W/echo-b.out"
 expect_ok "an app's data folder is made for its own user" docker exec "$VPS" bash -c '[ "$(stat -c "%a %u:%g" /srv/hostit/data/notes)" = "700 10101:10101" ]'
-expect_fail "one app cannot reach another" docker exec "$VPS" docker exec hostit-app-notes wget -q -T 4 -O /dev/null http://hostit-app-echo/
+expect_fail "one app cannot reach another" docker exec "$VPS" docker exec hostit-app-notes wget -q -T 4 -O /dev/null --header "Host: echo.example.test" http://hostit-app-echo/
 ECHO_IP="$(docker exec "$VPS" docker inspect hostit-app-echo --format '{{(index .NetworkSettings.Networks "hostit-app-echo").IPAddress}}')"
-expect_fail "not even by address" docker exec "$VPS" docker exec hostit-app-notes wget -q -T 4 -O /dev/null "http://$ECHO_IP/"
+expect_fail "not even by address" docker exec "$VPS" docker exec hostit-app-notes wget -q -T 4 -O /dev/null --header "Host: echo.example.test" "http://$ECHO_IP/"
 CADDY_ON_NOTES="$(docker exec "$VPS" docker inspect hostit-edge-caddy-1 --format '{{(index .NetworkSettings.Networks "hostit-app-notes").IPAddress}}')"
 expect_ok "Caddy is on the app's network, to pass requests on" test -n "$CADDY_ON_NOTES"
 expect_fail "an app cannot ask Caddy for another app, by name" docker exec "$VPS" docker exec hostit-app-notes wget -q -T 4 -O /dev/null --header "Host: echo.example.test" http://caddy/
@@ -346,6 +352,17 @@ vps hostit deploy --no-fetch >"$W/deploy2.log" 2>&1
 expect_fail "a second deploy changes nothing" grep -F 'change:' "$W/deploy2.log"
 vps hostit app status >"$W/app-status.log" 2>&1
 expect_grep "hostit app status lists the apps" '^walk +healthy' "$W/app-status.log"
+expect_grep "and asks each one by its own name" '^echo +healthy' "$W/app-status.log"
+# A change to the routes alone: Caddy keeps its networks, so nothing starts it
+# again but the restart that loads the site files.
+printf 'http://also.{$HOSTIT_DOMAIN} {\n\timport hostit_app notes 80\n}\n' >"$I/caddy/sites/also.caddy"
+push_instance "test: one more name for notes"
+vps hostit deploy --no-fetch >"$W/deploy-route.log" 2>&1
+expect_grep "a change to the routes alone restarts Caddy" 'change: restarted Caddy' "$W/deploy-route.log"
+expect_fail "and the edge stack did not start it a second time" grep -F 'the edge stack started Caddy again' "$W/deploy-route.log"
+expect_ok "the new route works" via_caddy also.example.test /
+expect_fail "deploy waits for the restarted Caddy before it runs the checks" grep -F 'caddy is not healthy' "$W/deploy-route.log"
+rm "$I/caddy/sites/also.caddy"
 
 say "apps: a bad commit is refused before anything changes"
 refused() { # NAME PATTERN: commit what is in $W/inst, expect deploy to refuse it
@@ -366,11 +383,21 @@ cp "$W/notes.keep" "$I/apps/notes/app.conf"
 printf 'http://broken.{$HOSTIT_DOMAIN} {\n\tno_such_directive\n}\n' >"$I/caddy/sites/broken.caddy"
 refused "a site file Caddy cannot load is refused" 'site files do not load'
 rm "$I/caddy/sites/broken.caddy"
+cp "$I/caddy/sites/site.caddy" "$W/site.keep"
+sed -i '/\*\.public/d' "$I/caddy/sites/site.caddy"
+refused "a public app whose route nothing imports is refused" 'walk: no route in the site files sends requests to walk:80'
+cp "$W/site.keep" "$I/caddy/sites/site.caddy"
+cp "$I/caddy/sites/notes.caddy" "$W/notes-site.keep"
+sed -i 's/hostit_app notes 80/hostit_app notes 81/' "$I/caddy/sites/notes.caddy"
+refused "a site file that sends requests to the wrong port is refused" 'notes: no route in the site files sends requests to notes:80'
+cp "$W/notes-site.keep" "$I/caddy/sites/notes.caddy"
 expect_ok "the apps kept running through the refusals" via_caddy notes.example.test /
 
 say "apps: break things on purpose"
 push_instance "test: back to three good apps"
 vps hostit deploy --no-fetch >"$W/deploy3.log" 2>&1
+expect_grep "the good commit is deployed, not refused" '^notes +healthy' "$W/deploy3.log"
+expect_fail "the extra name from before is gone" via_caddy also.example.test /
 f="$(server_fails)"
 [ -z "${f// /}" ] && ok "with the good commit back, the checks pass" || bad "with the good commit back, the checks pass ($f)"
 docker exec "$VPS" docker network connect hostit-app-echo hostit-app-notes

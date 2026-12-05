@@ -354,6 +354,7 @@ hasnt() {
 }
 has "a rendered app is read-only" "$T/notes.yaml" 'read_only: true'
 has "a rendered app drops every capability" "$T/notes.yaml" '- ALL'
+has "a rendered app gets a small first process that passes signals on" "$T/notes.yaml" 'init: true'
 has "a rendered app runs as its own user" "$T/notes.yaml" 'user: "10101:10101"'
 has "a rendered app has a memory limit" "$T/notes.yaml" 'mem_limit: 256m'
 has "a rendered app is pinned by digest" "$T/notes.yaml" "@$DIGEST"
@@ -370,6 +371,12 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
 		expect_ok "docker compose accepts the rendered file for $a" docker compose --file "$T/$a.yaml" config --quiet
 	done
 fi
+HOSTIT_DOMAIN="example.test"
+app_parse "$AI/apps/notes/app.conf" >/dev/null && app_defaults
+expect_eq "an app is asked for its health by its own name" "$(app_host notes)" "notes.example.test"
+app_parse "$AI/apps/walk/app.conf" >/dev/null && app_defaults
+expect_eq "a public app is asked by the bare domain" "$(app_host walk)" "example.test"
+app_reset
 expect_eq "with no apps, the Caddy override is empty" "$(edge_override | tail -n 1)" "services: {}"
 edge_override notes cache >"$T/edge.apps.yaml"
 has "the Caddy override joins each app network" "$T/edge.apps.yaml" 'hostit-app-cache: {}'

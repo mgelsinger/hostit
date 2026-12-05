@@ -27,6 +27,8 @@ cmd="${1:-}"
 [ "$#" -gt 0 ] && shift
 case "$cmd" in
 status)
+	# The health request carries each app's own name, which needs the domain.
+	load_conf "$HOSTIT_INSTANCE_DIR/instance.conf"
 	found=0
 	for dir in "$HOSTIT_INSTANCE_DIR"/apps/*/; do
 		[ -d "$dir" ] || continue
@@ -42,7 +44,7 @@ status)
 			state="not running"
 		elif [ "${running#* }" != "${HOSTIT_APP_IMAGE:-}" ]; then
 			state="running an older image (deploy to update)"
-		elif app_healthy "$name" "${HOSTIT_APP_PORT:-0}" "${HOSTIT_APP_HEALTH:-/}"; then
+		elif app_healthy "$name" "${HOSTIT_APP_PORT:-0}" "${HOSTIT_APP_HEALTH:-/}" "$(app_host "$name")"; then
 			state="healthy"
 		else
 			state="running, no answer on ${HOSTIT_APP_HEALTH:-/}"

@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-04, after the first app went through Phase 1.5 on the real server.
+Last updated: 2026-12-05, after the fixes the first app called for.
 
 ## Where things stand
 
@@ -12,7 +12,7 @@ Phase 1.5, apps, is built: `hostit deploy`, `hostit app`, two new server checks,
 
 ## Verified
 
-By `test/unit.sh` (134 checks) and `test/integration/run.sh` (82 checks), the second of which builds a real systemd Ubuntu 24.04 "server" and "home machine" in Docker and starts from nothing:
+By `test/unit.sh` (137 checks) and `test/integration/run.sh` (95 checks), the second of which builds a real systemd Ubuntu 24.04 "server" and "home machine" in Docker and starts from nothing:
 
 - `bootstrap.sh` finishes in one pass on a fresh system, and `--check` then reports no changes.
 - sshd uses the hostit settings even when a provider drop-in allows passwords. Root and password logins are refused.
@@ -40,6 +40,10 @@ Phase 1.5, by the same two tests:
 - `new-app.sh` writes files that deploy refuses until `pin.sh` has pinned the image, and will not overwrite an app or a site file.
 - `pin.sh` changes nothing when the tag is missing, when there is no build record from the named repo and tag, when the record names two runs or no commits, when the source commit or the workflow's commit is unsigned or missing from the owner's clone, or when the source commit is signed but is not the one the owner's own tag points at. This was tested with stand-ins for `docker` and `gh`, not against a real registry.
 - A commit with a good OpenPGP signature from a key in the local keyring is refused. Only the listed SSH key counts, on the server and in `pin.sh`.
+- An app with no route is refused before anything changes: a public app when the bare domain's site file does not import the public files, and any app whose site file sends requests to another port.
+- Adding apps starts Caddy once, not twice. A change to the routes alone restarts it once.
+- An app that answers only to its own name is found healthy, because the health request carries that name.
+- Every app has a small first process that passes stop signals on.
 
 The Phase 1.5 code was also read by independent reviewers before its first commit, in two rounds, with a second reader trying to refute each finding. Round one: 28 findings, 26 confirmed (some of them twice), all fixed. Round two, on the fixes: 5 findings, 4 confirmed (one of them twice), all fixed. The ones that mattered most: an app could reach other apps through Caddy and name any signed-in person, `pin.sh` took the source commit from a part of the build record that a build can write, and an older server would have been left with a Caddy that could not start again.
 
@@ -110,12 +114,13 @@ These are gaps in the runbook, not in the scripts:
 - Until backups exist, deploy refuses any app whose data is not marked disposable.
 - Nothing deploys on its own. The owner runs `hostit deploy` after pushing.
 - Each deploy waits for the edge stack to report healthy before it starts apps, which adds a few minutes when the tunnel cannot connect. With a working tunnel it is seconds.
-- Deploy does not notice a public app whose route nothing imports. If the bare domain's site file lacks the `import /etc/caddy/sites/*.public` line, the app starts and reports healthy while its path is answered by the public page. `new-app.sh` warns, and nothing refuses.
-- Adding an app pauses every name twice, for a few seconds each: once when Caddy is remade to join the app's network, and again when it is restarted to load the new route. The second pause is not needed.
+- Adding or removing an app pauses every name once, for a few seconds, while Caddy is remade to join or leave the app's network.
+- The route check looks for the app's name and port among the places Caddy sends requests. It does not prove the route sits under the right name or path.
+- The health request follows redirects, because the tool in the Caddy image always does. An app could answer its health path with a redirect and so make the Caddy container send one request, whose answer nobody sees, to another app. The request carries no identity header.
 
 ## Next
 
 1. Fold the lessons above into `docs/runbook-phase-1.md`.
-2. Fix the two limits the first app showed: refuse a public app whose route nothing imports, and remake Caddy once, not twice, when an app is added. Then take a second app through, one that runs behind the login and has settings and a way out. That run is the first proof of `app-image.yml` and the identity header.
+2. Take a second app through, one that runs behind the login and has settings and a way out. That run is the first proof of `app-image.yml` and the identity header.
 3. Phase 2: the backup vault on the NAS, the nightly job, the recovery kit check and the first restore drill. Its backup set is the per-app data folders that Phase 1.5 defines.
 4. In parallel: the Watch It accounts change request.

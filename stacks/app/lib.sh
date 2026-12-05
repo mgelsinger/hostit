@@ -307,6 +307,7 @@ services:
     image: "$HOSTIT_APP_IMAGE"
     user: "$HOSTIT_APP_USER"
     restart: unless-stopped
+    init: true
     read_only: true
     cap_drop:
       - ALL
@@ -383,12 +384,34 @@ caddy_container() {
 		--filter label=com.docker.compose.service=caddy 2>/dev/null | head -n 1
 }
 
-# app_healthy NAME PORT PATH: true when the app answers its health path. The
-# request is made from the Caddy container, the only thing that can reach an
-# app, so it works for images that have no shell or tools of their own.
+# caddy_started: prints the ID and start time of the running edge Caddy, or
+# nothing. Both stay the same for as long as one Caddy process lives.
+caddy_started() {
+	local id
+	id="$(caddy_container)"
+	[ -n "$id" ] || return 0
+	docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$id" 2>/dev/null || true
+}
+
+# app_host NAME: prints the Host a visitor's request carries when Caddy passes
+# it on to this app, from the loaded settings: the bare domain for a public
+# app, NAME.DOMAIN for any other.
+app_host() {
+	if [ -n "${HOSTIT_APP_PUBLIC_PATH:-}" ]; then
+		printf '%s' "$HOSTIT_DOMAIN"
+	else
+		printf '%s.%s' "$1" "$HOSTIT_DOMAIN"
+	fi
+}
+
+# app_healthy NAME PORT PATH HOST: true when the app answers its health path.
+# The request is made from the Caddy container, the only thing that can reach
+# an app, so it works for images that have no shell or tools of their own. It
+# carries the Host a visitor's request would (see app_host), because an app
+# may answer only to its own name.
 app_healthy() {
 	local caddy
 	caddy="$(caddy_container)"
 	[ -n "$caddy" ] || return 2
-	docker exec "$caddy" wget -q -T 4 -O /dev/null "http://$1:$2$3" >/dev/null 2>&1
+	docker exec "$caddy" wget -q -T 4 -O /dev/null --header "Host: $4" "http://$1:$2$3" >/dev/null 2>&1
 }

@@ -110,7 +110,9 @@ load_conf "$HOSTIT_INSTANCE_DIR/images.conf"
 
 # The site files are checked with the same Caddy image that will read them. A
 # mistake in one site file would otherwise stop Caddy, and with it every app.
-caddy_config_ok() {
+# caddy_tool validate: loads the files as a starting Caddy would.
+# caddy_tool adapt: prints the routes Caddy would hold, as one line of JSON.
+caddy_tool() {
 	docker run --rm --network none --read-only --cap-drop ALL \
 		--security-opt no-new-privileges --user 10001:10001 \
 		--memory 64m --pids-limit 64 \
@@ -120,7 +122,7 @@ caddy_config_ok() {
 		--tmpfs /data:uid=10001,gid=10001,mode=0700 \
 		--tmpfs /config:uid=10001,gid=10001,mode=0700 \
 		"$HOSTIT_CADDY_IMAGE" \
-		caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1
+		caddy "$1" --config /etc/caddy/Caddyfile --adapter caddyfile
 }
 
 apps_plan "$HOSTIT_INSTANCE_DIR" || true
@@ -144,8 +146,33 @@ if grep -REqs '^[[:space:]]*(default_)?bind([[:space:]]|$)' "$HOSTIT_INSTANCE_DI
 	app_problem "caddy: a site file sets \"bind\". Site files must leave where Caddy listens alone"
 fi
 
-if ! caddy_out="$(caddy_config_ok)"; then
+if ! caddy_out="$(caddy_tool validate 2>&1)"; then
 	app_problem "caddy: the site files do not load: $(grep -v '^$' <<<"$caddy_out" | tail -n 1)"
+elif ! caddy_routes="$(caddy_tool adapt 2>/dev/null)" || [ -z "$caddy_routes" ]; then
+	# The files have just loaded, so this is not a mistake in the commit. The
+	# second throwaway container did not run. Its reason is fetched now.
+	app_problem "caddy: the site files load, but their routes could not be listed. Deploy again, and if it repeats check that Docker can start a container: $(caddy_tool adapt 2>&1 >/dev/null | grep -v '^$' | tail -n 1)"
+else
+	# A site file can load and still leave an app out: a public app's file is
+	# read only where the bare domain's site file imports it, and a name or a
+	# port can be mistyped. Such an app would start and report healthy while
+	# its address shows something else, so every app must be the target of a
+	# route Caddy holds.
+	for name in "${APP_NAMES[@]:-}"; do
+		[ -n "$name" ] || continue
+		# An app.conf that does not load is already on the list of problems.
+		app_parse "$HOSTIT_INSTANCE_DIR/apps/$name/app.conf" || continue
+		app_defaults
+		valid_port "${HOSTIT_APP_PORT:-}" || continue
+		if ! grep -qF "\"dial\":\"$name:$HOSTIT_APP_PORT\"" <<<"$caddy_routes"; then
+			if [ -n "$HOSTIT_APP_PUBLIC_PATH" ]; then
+				app_problem "$name: no route in the site files sends requests to $name:$HOSTIT_APP_PORT. Check the name and the port in caddy/sites/$name.public, and that the bare domain's site file has the line: import /etc/caddy/sites/*.public"
+			else
+				app_problem "$name: no route in the site files sends requests to $name:$HOSTIT_APP_PORT. Check the name and the port in caddy/sites/$name.caddy"
+			fi
+		fi
+	done
+	app_reset
 fi
 
 if [ "${#APP_PROBLEMS[@]}" -gt 0 ]; then
@@ -216,14 +243,26 @@ for name in "${APP_NAMES[@]:-}"; do
 done
 
 # Caddy joins the network of every app in the instance, and leaves the rest.
+# Joining or leaving a network remakes the Caddy container.
+caddy_before="$(caddy_started)"
 edge_override "${APP_NAMES[@]}" | ensure_file "$HOSTIT_STATE_DIR/edge.apps.yaml" 644 root:root
 if ! "$HOSTIT_PRODUCT_DIR/stacks/edge/edge.sh" up >/dev/null 2>"$HOSTIT_STATE_DIR/edge-up.err"; then
 	warn "the edge stack did not come up healthy: $(grep -v '^$' "$HOSTIT_STATE_DIR/edge-up.err" | tail -n 1)"
 	FAILED=1
 fi
 rm -f "$HOSTIT_STATE_DIR/edge-up.err"
+caddy_after="$(caddy_started)"
+# Only two readings that are both there and differ show a new start. An
+# empty one may mean Docker did not answer, and then nothing is known.
+CADDY_FRESH=0
+if [ -n "$caddy_before" ] && [ -n "$caddy_after" ] && [ "$caddy_after" != "$caddy_before" ]; then
+	CADDY_FRESH=1
+	info "change: the edge stack started Caddy again"
+fi
 
-# Caddy reads its files once, at start. Restart it when they changed.
+# Caddy reads its files once, at start. Restart it when they changed, unless
+# the step above has just started it: the files in the checkout were already
+# the new ones then, and a second start would pause every name for nothing.
 routes_hash="$({
 	cat "$HOSTIT_PRODUCT_DIR/stacks/edge/Caddyfile"
 	find "$HOSTIT_INSTANCE_DIR/caddy/sites" -type f | sort | while IFS= read -r f; do
@@ -235,10 +274,12 @@ CADDY_RESTARTED=""
 if [ "$(cat "$HOSTIT_STATE_DIR/routes.sha256" 2>/dev/null || true)" != "$routes_hash" ]; then
 	caddy="$(caddy_container)"
 	if [ -n "$caddy" ]; then
-		docker restart "$caddy" >/dev/null
-		info "change: restarted Caddy to load the site files"
+		if [ "$CADDY_FRESH" -eq 0 ]; then
+			docker restart "$caddy" >/dev/null
+			info "change: restarted Caddy to load the site files"
+			CADDY_RESTARTED="$caddy"
+		fi
 		printf '%s\n' "$routes_hash" >"$HOSTIT_STATE_DIR/routes.sha256"
-		CADDY_RESTARTED="$caddy"
 	fi
 fi
 
@@ -297,7 +338,7 @@ for name in "${APP_NAMES[@]:-}"; do
 	else
 		state="no answer on $HOSTIT_APP_HEALTH"
 		for _ in $(seq 1 30); do
-			if app_healthy "$name" "$HOSTIT_APP_PORT" "$HOSTIT_APP_HEALTH"; then
+			if app_healthy "$name" "$HOSTIT_APP_PORT" "$HOSTIT_APP_HEALTH" "$(app_host "$name")"; then
 				state="healthy"
 				break
 			fi
