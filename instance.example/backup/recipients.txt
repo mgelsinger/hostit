@@ -1,0 +1,21 @@
+# Who can open the backups of the apps' data. One age public key per line.
+#
+# The server encrypts every backup to the keys listed here. It needs no
+# secret for that, and it cannot read a backup it made.
+#
+# Rules, which hostit checks:
+#   - Only age public keys, comments and blank lines. Any other line turns
+#     backups off, and deploy refuses the commit.
+#   - NOT the server's own key. Do not copy secrets/recipients.txt here: that
+#     file lists the server. A backup that the server's key opens is readable
+#     by anyone who gets into the server, old copies included.
+#
+# Keep the private half of at least one listed key in your recovery kit. With
+# no key, no backup can be opened. It may be the key you already use for
+# secrets or a separate one: docs/backups.md explains the trade.
+#
+# While this file lists no key, backups are off, and hostit refuses any app
+# whose data is not marked disposable.
+
+# owner
+# age1replace-with-your-own-public-key

@@ -14,6 +14,9 @@ Usage: hostit COMMAND [ARGS]
   edge up|down|status|logs   manage the edge stack (tunnel, Caddy, hello)
   deploy [--check]           fetch the signed commits and make the apps match
   app status|logs NAME       look at the apps
+  backup status|run          look at the backups, or make a set now
+  backup restore NAME        replace an app's data with an archive on stdin
+  backup list|send|ack       what the vault at home uses to pull the sets
   secrets                    decrypt the instance secrets into memory again
 USAGE
 }
@@ -57,6 +60,7 @@ lockdown) run bootstrap/lockdown.sh "$@" ;;
 edge) run stacks/edge/edge.sh "$@" ;;
 deploy) run stacks/app/deploy.sh "$@" ;;
 app) run stacks/app/app.sh "$@" ;;
+backup) run stacks/backup/backup.sh "$@" ;;
 secrets) exec /usr/local/sbin/hostit-secrets "$@" ;;
 -h | --help | help | "") usage ;;
 *)

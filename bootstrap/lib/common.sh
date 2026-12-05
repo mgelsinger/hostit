@@ -217,6 +217,9 @@ validate_conf() {
 set_paths() {
 	HOSTIT_PRODUCT_DIR="${HOSTIT_PRODUCT_DIR:-/opt/hostit}"
 	HOSTIT_INSTANCE_REPO_DIR="${HOSTIT_INSTANCE_REPO_DIR:-/opt/hostit-instance}"
+	# When the nightly backup runs. Optional in instance.conf. Server time is
+	# UTC, and the value is a systemd calendar expression.
+	HOSTIT_BACKUP_ONCALENDAR="${HOSTIT_BACKUP_ONCALENDAR:-*-*-* 08:00:00}"
 	HOSTIT_INSTANCE_DIR="$HOSTIT_INSTANCE_REPO_DIR/$HOSTIT_INSTANCE_SUBDIR"
 	HOSTIT_SIGNERS="$HOSTIT_ETC/allowed_signers"
 	HOSTIT_WG_SERVER_IP="${HOSTIT_WG_SERVER_ADDR%/*}"

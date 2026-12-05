@@ -1,0 +1,14 @@
+# Managed by hostit bootstrap.
+# The nightly backup: one encrypted archive per app whose data matters, kept
+# until the vault at home has pulled it. It waits up to a quarter of an hour
+# for a deploy or a restore to finish. It is ordered after Docker so that at
+# shutdown it is stopped first, while Docker can still start the apps again.
+[Unit]
+Description=Hostit: back up the apps' data folders
+After=docker.service hostit-secrets.service hostit-backup-recover.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hostit backup run --wait 900
+TimeoutStartSec=2h

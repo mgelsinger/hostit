@@ -3,7 +3,7 @@
 #
 # Takes a fresh Ubuntu 24.04 LTS server to a known state: admin user, SSH
 # settings, WireGuard, Docker, swap, log cap, security updates, the server's
-# keys and the verified checkouts of the two repos.
+# keys, the nightly backup timer and the verified checkouts of the two repos.
 #
 # It does not touch the firewall. That is lockdown.sh, stage 2, which you run
 # only after SSH over WireGuard is proven.
@@ -409,6 +409,28 @@ EOF
 	fi
 }
 
+step_backup() {
+	# The units run /usr/local/sbin/hostit, which the step before this wrote.
+	if ! systemd-analyze calendar "$HOSTIT_BACKUP_ONCALENDAR" >/dev/null 2>&1; then
+		die "HOSTIT_BACKUP_ONCALENDAR is not a systemd calendar expression: $HOSTIT_BACKUP_ONCALENDAR"
+	fi
+	install_unit hostit-backup.service <"$FILES/hostit-backup.service"
+	install_unit hostit-backup-recover.service <"$FILES/hostit-backup-recover.service"
+	sed "s|@ONCALENDAR@|$HOSTIT_BACKUP_ONCALENDAR|" "$FILES/hostit-backup.timer" | install_unit hostit-backup.timer
+	if [ "$UNITS_CHANGED" -eq 1 ]; then
+		followup systemctl daemon-reload
+		followup systemctl try-restart hostit-backup.timer
+	fi
+	# The timer is on even before backups are configured. Until they are, the
+	# nightly run says so and does nothing.
+	if ! systemctl is-enabled -q hostit-backup.timer 2>/dev/null || ! systemctl is-active -q hostit-backup.timer 2>/dev/null; then
+		change "enable the nightly backup timer" systemctl enable -q --now hostit-backup.timer
+	fi
+	if ! systemctl is-enabled -q hostit-backup-recover.service 2>/dev/null; then
+		change "enable the start, at boot, of apps a backup left stopped" systemctl enable -q hostit-backup-recover.service
+	fi
+}
+
 git_ssh() {
 	# git_ssh KEYFILE: prints the ssh command git should use.
 	printf 'ssh -i %s -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=%s -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20' \
@@ -528,6 +550,7 @@ main() {
 	step_time
 	step_keys
 	step_helpers
+	step_backup
 	step_repos
 	summary
 

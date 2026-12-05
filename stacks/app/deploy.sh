@@ -12,7 +12,8 @@
 # to each app's network, start or update each app, stop apps whose folder is
 # gone, and run the server checks.
 #
-# Safe to run again. It changes nothing when nothing changed.
+# Safe to run again. It changes nothing when nothing changed. It does not
+# apply anything while a backup or a restore is running: try again after.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,6 +22,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../../bootstrap/bootstrap.sh"
 # shellcheck source=lib.sh
 . "$HERE/lib.sh"
+# For the lock that keeps a deploy and a backup apart.
+# shellcheck source=../backup/lib.sh
+. "$HERE/../backup/lib.sh"
 
 FETCH=1
 PREV=""
@@ -40,7 +44,7 @@ while [ "$#" -gt 0 ]; do
 		shift
 		;;
 	-h | --help)
-		sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+		sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
 		exit 0
 		;;
 	*) die "unknown option: $1" ;;
@@ -210,12 +214,22 @@ fi
 # ---- 3. apply ---------------------------------------------------------------
 FAILED=0
 
+# A backup stops an app to copy its folder, and a restore swaps the folder.
+# Neither may overlap with the steps below, in either direction, so they share
+# one lock and this run holds it from here to its end. The folder the lock
+# lives in is the one thing made before it is taken.
+install -d -m 755 "$HOSTIT_STATE_DIR" "$HOSTIT_STATE_DIR/apps"
+backup_dirs
+if ! backup_lock 0; then
+	roll_back
+	die "a backup or restore is running, try again in a minute. Nothing was changed"
+fi
+
 /usr/local/sbin/hostit-secrets || {
 	warn "some secrets could not be decrypted (see above)"
 	FAILED=1
 }
 
-install -d -m 755 "$HOSTIT_STATE_DIR" "$HOSTIT_STATE_DIR/apps"
 install -d -m 711 "$(dirname "$HOSTIT_DATA_ROOT")" "$HOSTIT_DATA_ROOT"
 
 ensure_network() { # NAME APP [internal]
@@ -232,6 +246,7 @@ ensure_network() { # NAME APP [internal]
 	info "change: network $net"
 }
 
+KEEPERS=()
 for name in "${APP_NAMES[@]:-}"; do
 	[ -n "$name" ] || continue
 	app_parse "$HOSTIT_INSTANCE_DIR/apps/$name/app.conf"
@@ -240,7 +255,13 @@ for name in "${APP_NAMES[@]:-}"; do
 	if [ "$HOSTIT_APP_EGRESS" = yes ]; then
 		ensure_network "hostit-app-$name-out" "$name"
 	fi
+	if [ -n "$HOSTIT_APP_DATA" ] && [ "$HOSTIT_APP_DATA_DISPOSABLE" != yes ]; then
+		KEEPERS+=("$name")
+	fi
 done
+# Note since when each app keeps data that matters. The backup check excuses
+# an app that is newer than the newest set, and no other.
+backup_since_keep "${KEEPERS[@]}"
 
 # Caddy joins the network of every app in the instance, and leaves the rest.
 # Joining or leaving a network remakes the Caddy container.
@@ -333,19 +354,7 @@ for name in "${APP_NAMES[@]:-}"; do
 		FAILED=1
 		continue
 	fi
-	if [ -z "$(caddy_container)" ]; then
-		state="started, but Caddy is not running so its health could not be checked"
-	else
-		state="no answer on $HOSTIT_APP_HEALTH"
-		for _ in $(seq 1 30); do
-			if app_healthy "$name" "$HOSTIT_APP_PORT" "$HOSTIT_APP_HEALTH" "$(app_host "$name")"; then
-				state="healthy"
-				break
-			fi
-			sleep 2
-		done
-	fi
-	[ "$state" = healthy ] || FAILED=1
+	state="$(app_wait_healthy "$name")" || FAILED=1
 	RESULTS+=("$name"$'\t'"$state")
 done
 rm -f "$HOSTIT_STATE_DIR/app-up.err"

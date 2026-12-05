@@ -1,0 +1,15 @@
+# Managed by hostit bootstrap.
+# A backup stops each app while it copies the app's folder. Docker does not
+# bring back a container that was stopped on purpose, so if the server went
+# down in the middle of a copy, this starts the app again at boot.
+[Unit]
+Description=Hostit: start apps that an interrupted backup left stopped
+After=docker.service hostit-secrets.service
+ConditionPathExists=/etc/hostit/paths.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hostit backup recover
+
+[Install]
+WantedBy=multi-user.target

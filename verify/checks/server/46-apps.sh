@@ -4,10 +4,14 @@
 # its health path, nothing runs that the instance does not list, and no app
 # keeps data that is neither disposable nor backed up.
 run_check() {
-	local dir name running n=0 listed=" "
+	local dir name running n=0 listed=" " ready=1 not_ready=""
 	need docker
 	# shellcheck source=lib.sh
 	. "$SCRIPT_DIR/../stacks/app/lib.sh"
+	if ! backups_ready "$HOSTIT_INSTANCE_DIR"; then
+		ready=0
+		not_ready="$BACKUPS_WHY"
+	fi
 
 	for dir in "$HOSTIT_INSTANCE_DIR"/apps/*/; do
 		[ -d "$dir" ] || continue
@@ -27,8 +31,8 @@ run_check() {
 		elif ! app_healthy "$name" "${HOSTIT_APP_PORT:-0}" "${HOSTIT_APP_HEALTH:-/}" "$(app_host "$name")"; then
 			problem "$name does not answer on ${HOSTIT_APP_HEALTH:-/}"
 		fi
-		if [ -n "$HOSTIT_APP_DATA" ] && [ "$HOSTIT_APP_DATA_DISPOSABLE" != yes ] && ! backups_ready; then
-			problem "$name keeps data that is not disposable, and there are no backups yet"
+		if [ -n "$HOSTIT_APP_DATA" ] && [ "$HOSTIT_APP_DATA_DISPOSABLE" != yes ] && [ "$ready" -eq 0 ]; then
+			problem "$name keeps data that is not disposable, and backups are not ready: $not_ready"
 		fi
 	done
 

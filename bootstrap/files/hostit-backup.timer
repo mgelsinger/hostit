@@ -1,0 +1,11 @@
+# Managed by hostit bootstrap.
+[Unit]
+Description=Hostit: nightly backup
+
+[Timer]
+OnCalendar=@ONCALENDAR@
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

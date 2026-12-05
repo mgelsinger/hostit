@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-05, after the second app went through on the real server.
+Last updated: 2026-12-05, after Phase 2, backups, was built. The second app went through on the real server the same day. Backups have not been on it yet.
 
 ## Where things stand
 
@@ -10,9 +10,11 @@ The rebuild proof (step 15) was not done. The owner chose to skip it because it 
 
 Phase 1.5, apps, is built: `hostit deploy`, `hostit app`, two new server checks, the two commands for the owner's machine under `home/`, and two reusable image workflows. It passes the tests below. On 2026-12-04 the real server was upgraded to it with the "Once per server" steps in `docs/runbook-apps.md`: only Caddy was remade, `hostit deploy --check` reported no apps and no problems, and `verify.sh --on-server` passed 10 with the two app checks skipped. The same day the first real app, a public static site, went through `docs/runbook-apps.md` from its first release tag to a path under the bare domain, with no step failing. On 2026-12-05 the fixes that run called for were made, and a second app went through: one with a Dockerfile, behind the login, with settings and a way out. No step failed. No app with secrets or data has been through yet. `docs/apps.md` says what was built and how it differs from the first design.
 
+Phase 2, backups, is built and tested off the server only. It has not run on a real server, no real vault has pulled from one, and nobody has restored real data with it. What exists: `hostit backup` with its nightly timer, the unit that starts apps again at boot, the data gate that now asks for a set that was pulled and opened, check `47-backups`, and `backup-pull.sh` and `backup-restore.sh` for the owner's machine. The owner has not yet chosen the keys, made a vault or worked through `docs/runbook-backups.md`. `docs/backups.md` says what was built and how it differs from the first design.
+
 ## Verified
 
-By `test/unit.sh` (137 checks) and `test/integration/run.sh` (95 checks), the second of which builds a real systemd Ubuntu 24.04 "server" and "home machine" in Docker and starts from nothing:
+By `test/unit.sh` (472 checks) and `test/integration/run.sh` (225 checks), the second of which builds a real systemd Ubuntu 24.04 "server" and "home machine" in Docker and starts from nothing:
 
 - `bootstrap.sh` finishes in one pass on a fresh system, and `--check` then reports no changes.
 - sshd uses the hostit settings even when a provider drop-in allows passwords. Root and password logins are refused.
@@ -44,6 +46,50 @@ Phase 1.5, by the same two tests:
 - Adding apps starts Caddy once, not twice. A change to the routes alone restarts it once.
 - An app that answers only to its own name is found healthy, because the health request carries that name.
 - Every app has a small first process that passes stop signals on.
+
+Phase 2, by `test/unit.sh` (335 of its 472 checks), run as root, with stand-ins for `docker`, `systemctl` and `ssh` and real `age` and `tar`. Run as another user, the parts that need root skip:
+
+- Every name that becomes a path is matched first. A set name, a file name in a set and an app name that climb out, carry a colon or a capital, or start with `hostit`, are refused. `send` and `restore` end with status 2 for such an argument, and `send` and `ack` with status 3 for a set that is not there.
+- The manifest is written last and read strictly: one for another set, one with no `end`, with a line after the end, a file listed twice, a bad file name, a size that is not a plain number or is beyond the limit, a hash that is not 64 hex characters, no canary, or more than 64 KiB, is refused. One with Windows line ends reads the same. A set with a file missing or of the wrong size is not complete.
+- The archive check before a restore accepts an app's folder, names like `a..b` and a named pipe included, and refuses another app's archive, a link as the top entry, a device, a `..` in a path, an entry outside the folder, a hard link that points outside, an archive cut short and a file that is no archive.
+- Ages are worked out from set names. The vault's retention keeps every set of the newest days and the newest set of each of the newest months, from names alone, and a later set never costs an earlier one of the same day. A set name that is not a real date, such as a 31st of November, fails the date test the home scripts make.
+- On the server side: the state folder is for root alone, only complete sets are listed, pruning keeps the newest sets and the newest ack marker of each kind, and a `since` marker is written once.
+- Stopping and starting an app around its copy, and recovery after a run that was killed: the app is started and the half-made set removed. An app is not stopped when its marker cannot be written, and not taken to have no container while Docker does not answer. An app with a stop still on its way is restarted, not started, and runs once that stop is done. An app whose data folder is missing is not started, keeps its marker, and recovery names the folder.
+- The gate, both ways: no file, no key, a line that is not a key and the server's own key all keep it shut, and deploy's plan refuses the last two whatever the apps hold. A set the vault holds but never opened does not open it. One that was opened does.
+- Check 47, run the way verify runs it: it skips with no backups and no data that matters, passes on a fresh set that the vault opened, excuses an app newer than the newest set, and fails for each of its limits: backups off with data that matters, a bad recipients file, the timer off, an app still marked as stopped, a state folder others can read, a failed run, no set, a set 31 hours old, an app missing from the newest set, no set in the vault, a vault 55 hours behind, and a vault that never opened a set.
+- `hostit backup` from start to finish in a world of temporary folders: `run` stops and starts each app whose data matters and no other, the canary opens with the vault's key and names its set, the server's own key opens nothing, `list`, `send`, `ack` and `status --line` give what the home scripts read, an `opened` ack is never taken back, and four sets are kept.
+- One app that cannot be stopped is written into the manifest as missed, the other app is still in the set, and the record of the run says failed and names the app.
+- A restore puts the data from the backup back, hands the folder to the app's user, keeps the folder from before, and leaves nothing temporary. It refuses a bad archive, an empty stream, and an app with no container, and changes nothing.
+- The lock: a run that never got it leaves no record, and a restore says to try again. A Docker that does not answer is put on record.
+- A data folder that holds a named pipe is copied, and the restore takes the archive and puts the pipe back.
+- An app whose copy fails after it was stopped is started again and named as missed, and no half-written archive is left.
+- A run and a restore ended by a signal while an app is being stopped, against a stand-in docker whose stop goes on after the command is gone: the app runs again, no marker is left, the half-made set is removed and the run is on record as failed. A second signal during the run's exit path does not cut it short.
+- A restore whose first move fails changes nothing and starts the app again. One cut short between its two moves leaves the app stopped and marked, `recover` and the next restore refuse to go on, and after the folder is moved back by hand `recover` starts the app.
+- The free-space rules, with the margin set by the test switch and no disk filled: a run with no room for any copy removes the oldest set, stops no app and names each app as missed. A restore is refused for too little free space, for an archive larger than the room, and for one that unpacks to more than the room. The pull refuses a set that would not leave the margin free.
+- `backup-pull.sh` against a stand-in server: it refuses a folder that was never made a vault, fetches the newest set first, checks sizes and hashes, tells the server what it holds and whether it opened, writes the report file and `last-pull`, fetches nothing the second time, and tells the server again when its word did not get through. A run that ends early leaves a sentence in the report file, not the `ok` of the day before. A set that cannot be moved into `sets/` is not acknowledged to the server.
+- The pull against a server that lies: 25 sets dated into the vault's past and 25 dated ahead are refused and counted, a line that is not a set is counted and never shown, and the one honest set still comes home. A file longer than its manifest says, one that does not match its hash, a manifest with a bad file name or of another set, and a set that does not open with the key are refused, and the vault holds what it held. Sets named after dates that do not exist are refused and never asked for, and of ten new sets the newest eight come home and the run fails.
+- The pull as reporter: one sentence when the server's nightly run failed or its newest set is older than 30 hours. A lock left behind is taken over. Thinning by days and months removes what it should, keeps a day's earlier set, and leaves other folders alone. When the list of sets to keep comes out empty, nothing is removed and the run fails.
+- The rebuild order at the vault: a pull of a new server's canary-only set into a vault that holds thirty days of sets, the last from the same day, removes none of them, and `backup-restore.sh --check --set` still opens the set from that morning. A set name that is no real date is refused by `--set` with its own message, even when the vault holds a whole set under that name.
+- `backup-restore.sh`: `--check` with and without a server and with `--set`, and a restore that hands the server the plain archive byte for byte.
+
+Phase 2, by `test/integration/run.sh` (130 of its 225 checks), on the two test machines, over WireGuard and with the real Docker:
+
+- Bootstrap installs the nightly timer, set to the time the instance names, and both units, and check 80 still finds nothing left to change. With no key listed, a run does nothing, the unit ends well and check 47 is skipped.
+- Deploy refuses a key list that names the server's own key or holds a line that is not a key. While such a commit is checked out, check 47 fails and a run refuses to encrypt. Data that matters is refused with no key listed, and with a key but no set that was pulled and opened.
+- The first set holds the canary alone, and the server's own key does not open it. The pull refuses a folder that was never made a vault. With a key that does not open the set it takes nothing and tells the server nothing. With the right key the vault's copy is the server's byte for byte, and the server has the set on record as opened.
+- Only then does an app with data deploy, and check 47 excuses it until the next set. The nightly unit, started by hand, stops the app, copies its folder and starts it again. A second pull fetches only the new set, and `backup-restore.sh --check` opens the app's backup at home and has the server note that.
+- `status`, `list` and `status --line` show what was made. `send` ends with status 2 for a file name that climbs out of the set and with 3 for a set that is not there.
+- Check 47 fails for each thing broken on purpose and passes when it is put back: an app left stopped with its marker, which `hostit backup recover` then starts, the timer turned off, an app missing from the newest set, a set 31 hours old, a vault 55 hours behind, a vault that never opened a set, a failed run, and a state folder others can look into.
+- A restore from the vault, sent over WireGuard: the content of the backup is back, what came after it is gone, the folder belongs to the app's user, the running app sees it, the folder from before is kept, and the server checks pass as before.
+- A restore refuses an archive with a `..` in a path, one with an entry beside the app's folder, and input that is no archive. The app is never stopped and nothing is changed.
+- The nightly unit stopped while `docker stop` waits on an app that takes ten seconds to stop: the run's exit path starts the app again once its stop has run its course, no marker is left, the half-made set is removed, the run is on record as failed, and check 47 says so until the next good run.
+- The lock: while it is held, deploy refuses and changes nothing, a run does not start and leaves no record, and a restore refuses. A run told to wait gets its turn.
+- The vault keeps all three sets of the test, and a pull told to keep fewer days removes the one set from an older day and no set of a kept day.
+- After a reboot the timer is still enabled, and the unit that runs at boot dealt with the marker of an app whose container was gone. A run then copies the data of an app that has no container and marks nothing, and a restore refuses such an app and names the order to work in.
+
+The first run of this test found a fault that the stand-in docker of the unit test had hidden: the real Docker prints an empty line for a container that is not there before it fails. The state of a container is now taken from what was printed, and the stand-in prints the line too.
+
+The Phase 2 design was read by reviewers from three sides, security, failure and fit, before the code was written, and `docs/backups.md` lists what changed because of it. The Phase 2 code was read by five independent reviewers before its first commit as well, with a second reader trying to refute each finding. 26 findings were confirmed and all 26 were fixed: 25 in the code, the tests or the documents, and the last in the commit itself: the new scripts need the executable bit in Git, a commit made on Windows does not set it by itself, and it was set by hand. The ones that mattered most: a later set of the same day made the vault remove the earlier one, which on the day of a rebuild or a break-in is the last good set. A server could list sets under dates that do not exist and so empty the vault in one pull. A stop cut short by a signal let `docker start` report success for an app that then went down and stayed down, with no marker left. A named pipe in a data folder gave backups that every check passed and the restore refused. Both tests passed with the fixes in place, with the counts given above, and the stop cut short by a signal is now shown against the real Docker as well as the stand-in. The fixes were then read by two checkers, one for the code and one for the documents and tests. They found one test that would have passed without its fix, one test that could hang, and two runbook rows that were wrong. All four were fixed before the tests were run for the last time.
 
 The Phase 1.5 code was also read by independent reviewers before its first commit, in two rounds, with a second reader trying to refute each finding. Round one: 28 findings, 26 confirmed (some of them twice), all fixed. Round two, on the fixes: 5 findings, 4 confirmed (one of them twice), all fixed. The ones that mattered most: an app could reach other apps through Caddy and name any signed-in person, `pin.sh` took the source commit from a part of the build record that a build can write, and an older server would have been left with a Caddy that could not start again.
 
@@ -94,6 +140,18 @@ For Phase 1.5:
 - Apps starting again after a real reboot. The test server keeps Docker's state in memory, so it cannot show this.
 - Cloudflare replacing a login header the client sends. Caddy's own handling is tested. Cloudflare's is taken from its documentation.
 
+For Phase 2, where nothing has met a real server yet:
+
+- All of it on the real server: the upgrade by the first-setup steps in `docs/runbook-backups.md`, the timer firing by itself at night, a real app stopped, copied and started, and how long that takes.
+- A real vault: a pull over the real WireGuard tunnel into a folder on a network share, and the vault's free-space test there.
+- The home scripts in Git Bash on Windows against a real server, with the Windows ssh and the Windows ssh-agent. On Windows so far: `backup-pull.sh --init` and one pull against a stand-in for ssh, in Git Bash on a local folder, and the wrapper script from the runbook under Windows PowerShell with a stand-in for the pull.
+- The scheduled task in the runbook. It was never registered, so the job starting hidden in the signed-in session and the box it shows on a failure are both untried. So is the cron line.
+- An identity file protected by a passphrase, which age must ask for from inside the restore script.
+- A restore of real data, the restore drill and its time, and a rebuild of an empty server in the order the runbook gives.
+- Apps that a backup left stopped being started at a real boot. The test server keeps Docker's state in memory.
+- A run that is cut off by the unit's two hour limit or by a real shutdown, and one cut off in the middle of a copy. With the real Docker, the integration test stops the nightly unit while an app is slow to stop, and nothing else. A run ended in the middle of a copy, and a restore ended by a signal, have met only the stand-in docker of the unit test.
+- Free space on a real disk. The rules are tested with a margin made larger than the disk, never by filling one, and never in a vault on a network share.
+
 ## Lessons from the first install
 
 These are gaps in the runbook, not in the scripts:
@@ -127,7 +185,15 @@ These are gaps in the runbook, not in the scripts:
 - `hostit bootstrap` updates the product checkout, so a change to bootstrap itself takes effect on the run after the one that fetched it.
 - `hostit bootstrap` reads the instance settings before it fetches. If a signed commit with a settings file that does not load reaches the checkout that way, later runs stop before they can fetch the fix, and the checkout has to be moved by hand. `hostit deploy` does not leave such a commit on disk.
 - An app is one container. An app that needs a database server beside it does not fit yet.
-- Until backups exist, deploy refuses any app whose data is not marked disposable.
+- Deploy refuses any app whose data is not marked disposable until backups are set up on the server and one set has been pulled to the vault and opened there. That is by design, and it means the backup runbook comes before the first app with data.
+- Backups are whole copies. Every night is one encrypted archive per app, with no deduplication, on the server and in the vault. Fine for tens or hundreds of megabytes per app.
+- Stop, copy, start is the only way an app is backed up. Every app with data is down for the length of its copy, once a night.
+- The pull uses the admin device's SSH access. There is no key that can only pull backups.
+- `.replaced` and `.removed` under the data root are cleared by hand. hostit never deletes a data folder, and `hostit backup status` shows how much they hold.
+- `hostit backup run` trusts the instance checkout that deploy last verified. It does not check the commit's signature again.
+- The server keeps four sets after a run that missed nothing, and more while runs fail. The number is not a setting. The nightly unit is cut off after two hours.
+- One pull takes in at most eight new sets. The vault keeps every set of a kept day, so a day with many sets takes that much more room.
+- Nothing tells the owner about a failed backup except the pull at home and check 47. A machine at home that is off says nothing, and the server check fails only where someone looks at it.
 - Nothing deploys on its own. The owner runs `hostit deploy` after pushing.
 - Each deploy waits for the edge stack to report healthy before it starts apps, which adds a few minutes when the tunnel cannot connect. With a working tunnel it is seconds.
 - Adding or removing an app pauses every name once, for a few seconds, while Caddy is remade to join or leave the app's network.
@@ -138,5 +204,6 @@ These are gaps in the runbook, not in the scripts:
 
 1. Fold the lessons above into `docs/runbook-phase-1.md`.
 2. Have the owner sign in and use the second app, and add the family to the Access policy. Then an app with a secret and a private image.
-3. Phase 2: the backup vault on the NAS, the nightly job, the recovery kit check and the first restore drill. Its backup set is the per-app data folders that Phase 1.5 defines.
-4. In parallel: the Watch It accounts change request.
+3. Phase 2 on the real server, by `docs/runbook-backups.md` from the top: the owner signs and merges the change, chooses the keys, makes the vault on the NAS, and does the first run, pull and proof. Then the nightly pull job, the key in the recovery kit, the first app with data, and the restore drill with its time written down.
+4. Later hardening for backups: an SSH key that can only pull, and a snapshot command for apps that should not stop every night.
+5. In parallel: the Watch It accounts change request.

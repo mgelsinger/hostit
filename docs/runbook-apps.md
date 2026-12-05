@@ -119,7 +119,7 @@ That writes `apps/notes/app.conf` and `caddy/sites/notes.caddy`. Open `app.conf`
 
 - `HOSTIT_APP_HEALTH`: a path that answers without a login. hostit asks for it from the Caddy container with the app's own address as the Host, `notes.example.test` here, so an app that checks the Host header must be told that name in its settings.
 - `HOSTIT_APP_MEMORY`: the most it may use.
-- `HOSTIT_APP_DATA`: where the image keeps what it must not lose. Until backups exist (Phase 2), hostit refuses an app with data unless you also set `HOSTIT_APP_DATA_DISPOSABLE="yes"`, which is a promise that losing it is fine.
+- `HOSTIT_APP_DATA`: where the image keeps what it must not lose. hostit copies that folder into a backup every night, and stops the app for the length of the copy. It refuses an app with data until backups work on this server: set up, with one set pulled to your vault and opened there. `docs/runbook-backups.md` has those steps, and they come first. The other way in is `HOSTIT_APP_DATA_DISPOSABLE="yes"`, which is a promise that losing the data is fine, and keeps it out of the backups.
 - `HOSTIT_APP_EGRESS`: `yes` only if the app must reach the internet.
 
 Plain settings for the app itself go in `apps/notes/env`, one `NAME=value` per line. No secrets there.
@@ -182,7 +182,8 @@ Then open `https://notes.example.test`. The Access login appears first, as it do
 | Roll back | `git revert` the commit that changed the pin, sign, push, deploy. The image changes back. The data does not |
 | See what is running | `sudo hostit app status` |
 | Read an app's output | `sudo hostit app logs notes` |
-| Remove an app | Delete `apps/notes`, its site file, and its secrets and manifest lines. Commit, sign, push, deploy. Its data folder is moved to `/srv/hostit/data/.removed/`, never deleted |
+| Remove an app | Delete `apps/notes`, its site file, and its secrets and manifest lines. Commit, sign, push, deploy. Its data folder is moved to `/srv/hostit/data/.removed/`, never deleted. `docs/runbook-backups.md` says how to clear it by hand |
+| Put an app's data back from a backup | `docs/runbook-backups.md`, "Restoring an app" |
 | See what a deploy would do | `sudo hostit deploy --check` |
 
 ## Private images
@@ -209,6 +210,9 @@ The server needs a credential that can read your packages and nothing else.
 | Symptom | What to do |
 | --- | --- |
 | `refused: NAME: ...` and "Nothing was changed" | The commit breaks a rule. The message names it. Fix it in the instance repo and deploy again. The server went back to the commit it had before |
+| `refused: NAME: keeps data in ... and backups are not ready: ...` | The app keeps data that matters and this server has no proven backup yet. The words after `not ready:` say what is missing: no `backup/recipients.txt`, no key in it, or `no backup set has been pulled to the vault and opened there yet`. Work through "First setup" in `docs/runbook-backups.md`, then deploy again. If the data really can be lost, set `HOSTIT_APP_DATA_DISPOSABLE="yes"` instead |
+| `refused: backups: backup/recipients.txt line N ...` | The list of keys that can open backups has a line that is not an age public key, or it lists the server's own key. Deploy refuses the commit for that whatever the apps hold. Fix the line |
+| `a backup or restore is running, try again in a minute` | The nightly backup, or a restore, holds the lock. Nothing was changed. Deploy again when it is done |
 | `refused: caddy: the site files do not load` | A site file has a mistake. Every app would have gone down with it, so nothing was touched |
 | `refused: NAME: no route in the site files sends requests to NAME:PORT` | The app would have started with nothing leading to it. Make the name and the port in its site file match `app.conf`. For a public app, also check that the bare domain's site file has the `import /etc/caddy/sites/*.public` line from "Once per server" |
 | `refused: caddy: the site files load, but their routes could not be listed` | Not a mistake in the commit. A throwaway container on the server did not run. Deploy again, and if it repeats, look at Docker on the server |

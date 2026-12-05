@@ -2,7 +2,7 @@
 
 Status: built, and in use on a real server since 2026-12-04. `docs/STATUS.md` says what has and has not been through it. The section "What was built, and what was not" near the end says where the code differs from the first design. `docs/runbook-apps.md` has the steps.
 
-Phase 1 ends at the edge stack and a hello page. This is the step after it, called Phase 1.5 here, and how it fits with Phase 2 (backups) and Phase 3 (image updates).
+Phase 1 ends at the edge stack and a hello page. This is the step after it, called Phase 1.5 here, and how it fits with Phase 2 (backups, in `docs/backups.md`) and Phase 3 (image updates).
 
 The goal is that adding an app is one signed commit to the instance repo and one command on the server. No DNS change, no tunnel change, no Cloudflare change, no new key.
 
@@ -88,7 +88,7 @@ http://notes.{$HOSTIT_DOMAIN} {
 
 `hostit_app` is a snippet in the product's Caddyfile. It holds the `reverse_proxy` line and the identity header handling, so that part is written once and every app gets it. A site file must not set `bind`: where Caddy listens is decided once, in the product's Caddyfile, and deploy refuses a site file that tries.
 
-A few names cannot be used for an app, because they already mean something on the networks Caddy sits on: `app`, `caddy`, `cloudflared`, `hello`, `site`, `localhost`, anything starting with `hostit-`, and anything ending in `-out`.
+A few names cannot be used for an app, because they already mean something on the networks Caddy sits on: `app`, `caddy`, `cloudflared`, `hello`, `site`, `localhost`, anything starting with `hostit`, and anything ending in `-out`. The `hostit` rule also keeps an app's name clear of the one file every backup set holds for itself.
 
 Removing an app is deleting those files in one signed commit. The deploy command stops the container. It never deletes a data folder: it moves the folder aside with the date in its name and says so.
 
@@ -121,7 +121,7 @@ It does, in order:
 6. For each folder under `apps/`: make the data folder, pull the image by its digest, start or update the container, and wait for its health path to answer.
 7. Run `hostit verify --on-server` and print one line per app.
 
-It is safe to run again, and it changes nothing when nothing changed. `hostit deploy --check` does step 2 alone. `hostit app status` and `hostit app logs NAME` cover the rest.
+It is safe to run again, and it changes nothing when nothing changed. From step 3 on it holds the lock that a backup and a restore also take, so a deploy that meets one of those says so and changes nothing. `hostit deploy --check` does step 2 alone. `hostit app status` and `hostit app logs NAME` cover the rest.
 
 The owner runs it over SSH through WireGuard after pushing. A timer that polls for new signed commits is left for Phase 3, with the rest of the automation.
 
@@ -204,16 +204,15 @@ Then open `https://notes.example.test`. An update is steps 3, 5, 7 and 8. `docs/
 
 ## How this fits with the other phases
 
-**Phase 1.5, apps, comes before Phase 2, and is limited by it.** Backups need something to back up, and this design decides what that is: one data folder per app, declared in `app.conf`. So the app framework is built first, but it starts with a gate:
+**Phase 1.5, apps, came before Phase 2, and was limited by it.** Backups need something to back up, and this design decides what that is: one data folder per app, declared in `app.conf`. So the app framework was built first, with a gate: `hostit deploy` refused any app that set `HOSTIT_APP_DATA` without `HOSTIT_APP_DATA_DISPOSABLE="yes"`. Apps that hold nothing, or only a cache, could go live. Apps that hold a household's data waited.
 
-- Until Phase 2 is done, `hostit deploy` refuses any app that sets `HOSTIT_APP_DATA` without `HOSTIT_APP_DATA_DISPOSABLE="yes"`. Apps that hold nothing, or only a cache, can go live. Apps that hold a household's data wait.
+**Phase 2, backups, is what opens the gate.** It is built, and `docs/backups.md` is its design. Its backup set is exactly the list of data folders of apps whose data is not disposable, and nothing else, because everything else on the server is rebuilt from the two repos. The gate did not go away. It changed what it asks:
 
-**Phase 2, backups, lifts the gate.** Its backup set is exactly the list of data folders, plus nothing else, because everything else on the server is rebuilt from the two repos. Two things Phase 2 must settle that this design leaves open:
+- `hostit deploy` refuses an app whose data is not disposable until backups are configured on this server and one backup set has been pulled to the vault at home and opened there with a key. On a server where that has happened, such an app deploys like any other.
+- A consistent copy of a live database is made the simple way: stop the app, copy its folder, start it, once a night. A snapshot command per app was left out.
+- A new check, `server/47-backups`, fails when an app with data is missing from last night's set, when the set is old, or when the vault has fallen behind. The gate asks only that backups have worked once. The check asks that they still do.
 
-- How to get a consistent copy of a live database. The simple default is stop the app, copy, start it, inside the nightly window. An app may offer a snapshot command instead.
-- A new check: every app with data appears in last night's backup. From then on that check replaces the gate.
-
-A restore drill then has a clear shape: empty server, two scripts, `hostit deploy`, restore the data folders, and the apps are back.
+A rebuild has a fixed order because of the gate: empty server, two scripts, the edge stack, one backup run that the vault pulls and opens, `hostit deploy`, then a restore of each data folder. `docs/runbook-backups.md` has it step by step.
 
 **Phase 3, image updates, gets smaller.** With every image pinned by digest in one line of one file, an update is a one-line change. Phase 3 becomes a job that notices a new tag, runs the same checks as `home/pin.sh`, and proposes the change for the owner to sign, plus the timer that makes the server deploy new signed commits by itself.
 
@@ -247,6 +246,7 @@ Not built:
 
 - An app with more than one container.
 - The timer that deploys new signed commits by itself. It belongs to Phase 3.
-- Anything for backups. `backups_ready` in `stacks/app/lib.sh` is the one place Phase 2 changes to lift the data gate.
+
+Backups were not part of this phase. They are Phase 2, in `stacks/backup/`, and `backups_ready` in `stacks/app/lib.sh` is where the two meet: it is the data gate, and it now asks whether a backup set has reached the vault and been opened there.
 
 What the tests cover and what they do not is in `docs/STATUS.md`.

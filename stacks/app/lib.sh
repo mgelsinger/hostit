@@ -35,8 +35,9 @@ valid_app_name() {
 	# NAME-out is the name of an app's second network.
 	[[ "$name" != *-out ]] || return 1
 	# hostit-app-NAME is the container name of app NAME, and Docker answers
-	# to container names too.
-	[[ "$name" != hostit-* ]] || return 1
+	# to container names too. Every backup set also holds a file of its own
+	# named hostit-canary. So no app name starts with hostit.
+	[[ "$name" != hostit* ]] || return 1
 	for r in $APP_RESERVED_NAMES; do
 		[ "$name" != "$r" ] || return 1
 	done
@@ -187,9 +188,66 @@ app_secret_files() {
 	awk -v p="$2/" 'index($1, p) == 1 { print $1 }' "$1/secrets/manifest.conf" | tr -d '\r'
 }
 
-# backups_ready: true once backups cover the data folders. Phase 2 replaces
-# this. Until then an app may keep only data it can afford to lose.
+# backups_configured INSTANCE_DIR
+# True when backup/recipients.txt in the instance says who can read backups:
+# at least one age public key, and no line that is anything but a key, a
+# comment or blank. The server's own key may not be listed: a backup must not
+# open with a key that sits on the machine it was taken from.
+#
+# When false, BACKUPS_WHY says why. BACKUPS_BROKEN is 1 when the file is there
+# but wrong, and 0 when backups are simply off. Call it directly, not in a
+# subshell: it sets variables.
+BACKUPS_WHY=""
+BACKUPS_BROKEN=0
+backups_configured() {
+	local file="$1/backup/recipients.txt" line own="" n=0 keys=0
+	BACKUPS_WHY=""
+	BACKUPS_BROKEN=0
+	if [ ! -r "$file" ]; then
+		BACKUPS_WHY="the instance has no backup/recipients.txt"
+		return 1
+	fi
+	if [ -r "$HOSTIT_ETC/age.key" ] && command -v age-keygen >/dev/null 2>&1; then
+		own="$(age-keygen -y "$HOSTIT_ETC/age.key" 2>/dev/null || true)"
+	fi
+	while IFS= read -r line || [ -n "$line" ]; do
+		n=$((n + 1))
+		line="${line%$'\r'}"
+		[[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+		if [[ ! "$line" =~ ^age1[0-9a-z]{58}$ ]]; then
+			BACKUPS_BROKEN=1
+			BACKUPS_WHY="backup/recipients.txt line $n is not an age public key"
+			return 1
+		fi
+		if [ "$line" = "$own" ]; then
+			BACKUPS_BROKEN=1
+			BACKUPS_WHY="backup/recipients.txt line $n is this server's own key, and a backup must not open with a key the server holds"
+			return 1
+		fi
+		keys=$((keys + 1))
+	done <"$file"
+	if [ "$keys" -eq 0 ]; then
+		BACKUPS_WHY="backup/recipients.txt holds no key"
+		return 1
+	fi
+}
+
+# backups_ready INSTANCE_DIR
+# True once backups cover the data folders: they are configured, and at least
+# one set has made the whole trip, copied here, pulled to the vault and opened
+# there with a key. The vault says so with "hostit backup ack SET opened",
+# which leaves a marker. Until then an app may keep only data it can afford to
+# lose. When false, BACKUPS_WHY says which half is missing.
 backups_ready() {
+	local f kind
+	backups_configured "$1" || return 1
+	for f in "$HOSTIT_STATE_DIR"/backup/acked/*; do
+		[[ "${f##*/}" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || continue
+		kind=""
+		read -r _ kind 2>/dev/null <"$f" || true
+		[ "$kind" != opened ] || return 0
+	done
+	BACKUPS_WHY="no backup set has been pulled to the vault and opened there yet"
 	return 1
 }
 
@@ -208,9 +266,17 @@ server_memory_mb() {
 # and APP_PROBLEMS. Changes nothing. Returns 1 when there is any problem.
 apps_plan() {
 	local inst="$1" dir name line total=0 mb budget owner user uid gid file
+	local ready=1 not_ready=""
 	local -A seen_uid=() seen_gid=() seen_path=()
 	APP_NAMES=()
 	APP_PROBLEMS=()
+	# The data gate, asked once for the whole plan. A recipients file that is
+	# there but wrong is a mistake in the commit, whatever the apps hold.
+	if ! backups_ready "$inst"; then
+		ready=0
+		not_ready="$BACKUPS_WHY"
+		[ "$BACKUPS_BROKEN" -eq 0 ] || app_problem "backups: $BACKUPS_WHY"
+	fi
 	for dir in "$inst"/apps/*/; do
 		[ -d "$dir" ] || continue
 		name="$(basename "$dir")"
@@ -270,8 +336,8 @@ apps_plan() {
 		fi
 
 		if [ -n "$HOSTIT_APP_DATA" ]; then
-			if [ "$HOSTIT_APP_DATA_DISPOSABLE" != yes ] && ! backups_ready; then
-				app_problem "$name: keeps data in $HOSTIT_APP_DATA and backups do not exist yet. Until they do, only data marked HOSTIT_APP_DATA_DISPOSABLE=\"yes\" is allowed"
+			if [ "$HOSTIT_APP_DATA_DISPOSABLE" != yes ] && [ "$ready" -eq 0 ]; then
+				app_problem "$name: keeps data in $HOSTIT_APP_DATA and backups are not ready: $not_ready. Until they are, only data marked HOSTIT_APP_DATA_DISPOSABLE=\"yes\" is allowed. See docs/runbook-backups.md"
 			fi
 			if [ -d "$HOSTIT_DATA_ROOT/$name" ] && valid_app_user "${HOSTIT_APP_USER:-}"; then
 				owner="$(stat -c '%u:%g' "$HOSTIT_DATA_ROOT/$name")"
@@ -414,4 +480,26 @@ app_healthy() {
 	caddy="$(caddy_container)"
 	[ -n "$caddy" ] || return 2
 	docker exec "$caddy" wget -q -T 4 -O /dev/null --header "Host: $4" "http://$1:$2$3" >/dev/null 2>&1
+}
+
+# app_wait_healthy NAME [TRIES]
+# Waits for an app that was just started to answer its health path, using the
+# loaded settings. Prints the outcome in words and is true only for "healthy".
+# Tries are two seconds apart: a minute in all unless told otherwise. Deploy,
+# backup and restore all wait this way.
+app_wait_healthy() {
+	local name="$1" tries="${2:-30}" _
+	if [ -z "$(caddy_container)" ]; then
+		printf 'started, but Caddy is not running so its health could not be checked'
+		return 1
+	fi
+	for _ in $(seq 1 "$tries"); do
+		if app_healthy "$name" "$HOSTIT_APP_PORT" "$HOSTIT_APP_HEALTH" "$(app_host "$name")"; then
+			printf 'healthy'
+			return 0
+		fi
+		sleep 2
+	done
+	printf 'no answer on %s' "$HOSTIT_APP_HEALTH"
+	return 1
 }

@@ -30,16 +30,22 @@ Break any of these and a check in `verify/` should fail. If it does not, add the
 - Containers cannot reach the WireGuard interface.
 - The server checks out a commit only if it is signed by a key in `/etc/hostit/allowed_signers`. That file is never written from a repo after first setup.
 - `bootstrap.sh` and `lockdown.sh` are safe to run again, and `--check` reports no changes on a finished server.
+- The server holds only public keys for backups and cannot read a set it made. `backup/recipients.txt` never lists the server's own key. The server never connects to the vault: the vault pulls.
+- Every argument to `hostit backup` is matched against its pattern before a path is built from it, and `send` reads nothing but a file of a set.
+- The home scripts trust nothing a server sends. Every name passes a pattern before it is used, shown or stored, and the pull takes in no set older than the newest one the vault holds.
+- An app that a backup or a restore stopped is started again, whatever ended the work. The marker under `stopped/` is written before the stop and removed after the start.
+- A restore checks the whole archive before it stops the app, unpacks only inside the app's own folder, and never deletes the data it replaces. Nothing in hostit deletes a data folder.
+- An app may keep data that matters only after a backup set was pulled to the vault and opened there, and check `47-backups` fails when the newest set or the vault's copy grows old.
 
 ## Commands
 
 ```sh
 test/unit.sh                  # fast, touches only a temporary folder
 test/integration/run.sh       # needs Docker; builds a throwaway server and a throwaway home machine
-shellcheck -x -P bootstrap -P verify -P stacks/app bootstrap/*.sh bootstrap/lib/*.sh bootstrap/files/hostit bootstrap/files/hostit-secrets verify/*.sh verify/checks/*/*.sh stacks/edge/edge.sh stacks/app/*.sh home/*.sh test/unit.sh test/integration/run.sh
+shellcheck -x -P bootstrap -P verify -P stacks/app -P stacks/backup bootstrap/*.sh bootstrap/lib/*.sh bootstrap/files/hostit bootstrap/files/hostit-secrets verify/*.sh verify/checks/*/*.sh stacks/edge/edge.sh stacks/app/*.sh stacks/backup/*.sh home/*.sh test/unit.sh test/integration/run.sh
 ```
 
-Run the unit tests and shellcheck before calling a change done. Run the integration test when a change touches bootstrap, lockdown, the firewall rules, a server check, deploy or the edge stack.
+Run the unit tests and shellcheck before calling a change done. Run the integration test when a change touches bootstrap, lockdown, the firewall rules, a server check, deploy, backups or the edge stack.
 
 ## Where things are
 
@@ -53,11 +59,12 @@ Run the unit tests and shellcheck before calling a change done. Run the integrat
 | `stacks/app/lib.sh` | App settings: parsing, validation, the rules between apps, the rendered Compose file |
 | `stacks/app/deploy.sh` | `hostit deploy`: fetch, check everything, then start, update and stop apps |
 | `stacks/app/app.sh` | `hostit app status` and `hostit app logs` |
-| `home/` | Commands for the owner's own machine: `new-app.sh` and `pin.sh` |
+| `stacks/backup/` | `hostit backup`: the nightly copy of each app's data folder, what the vault pulls with, and restore. `lib.sh` holds the manifest, the archive check, the lock and the stopped markers |
+| `home/` | Commands for the owner's own machine: `new-app.sh` and `pin.sh`, and `backup-pull.sh` and `backup-restore.sh` for the backup vault |
 | `.github/workflows/` | Reusable workflows that app repos call to build their images |
 | `verify/verify.sh` | Runs the checks. One file per check under `verify/checks/` |
 | `instance.example/` | Starting point for an instance folder |
-| `docs/` | Runbooks, the apps design, recovery kit, threat model, decisions, status |
+| `docs/` | Runbooks, the apps and backups designs, recovery kit, threat model, decisions, status |
 
 ## Changing how apps run
 
@@ -66,6 +73,13 @@ Run the unit tests and shellcheck before calling a change done. Run the integrat
 - A new app setting is a new key in `APP_KEYS` in `stacks/app/lib.sh`, a rule in `app_validate`, a unit test, and a line in the sample `app.conf` in `docs/apps.md`. Add keys, do not rename them: instance repos depend on the names.
 - Every value that reaches the rendered Compose file must have passed a strict pattern first. That is what keeps a setting from breaking out of its place in the file.
 - The workflows pin every action to a commit. When you update one, look the commit up, do not guess it.
+
+## Changing backups
+
+`docs/backups.md` is the design and `docs/runbook-backups.md` is how the owner uses it. Keep both true when the code changes. The runbook quotes messages word for word, so a reworded message is a change to the runbook too.
+
+- The manifest, the set and file name patterns, and the output of `list` and `status --line` are read by the home scripts, and a server and a vault may run different commits. Treat them as an interface: add, do not change.
+- `stacks/backup/lib.sh` is loaded by the home scripts too, in Git Bash on Windows as well as on Linux.
 
 ## Adding a check
 

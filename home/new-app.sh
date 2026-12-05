@@ -143,8 +143,9 @@ EOF
 
 # Where the image keeps what it must not lose. Empty means it holds nothing.
 HOSTIT_APP_DATA=""
-# "yes" only for data that can be thrown away, such as a cache. Until backups
-# exist, hostit refuses an app whose data is not disposable.
+# "yes" only for data that can be thrown away, such as a cache. Data that is
+# not disposable needs backups: hostit refuses the app until they are set up
+# and one set has been pulled to the vault and opened there.
 HOSTIT_APP_DATA_DISPOSABLE="no"
 
 # "yes" lets the app make connections out to the internet.
