@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-05, after the fixes the first app called for.
+Last updated: 2026-12-05, after the second app went through on the real server.
 
 ## Where things stand
 
@@ -8,7 +8,7 @@ Phase 1 runs on a real server. The owner worked through `docs/runbook-phase-1.md
 
 The rebuild proof (step 15) was not done. The owner chose to skip it because it needs the hosting panel, the root password, new deploy keys and the tunnel token again. Recovery time is therefore unmeasured.
 
-Phase 1.5, apps, is built: `hostit deploy`, `hostit app`, two new server checks, the two commands for the owner's machine under `home/`, and two reusable image workflows. It passes the tests below. On 2026-12-04 the real server was upgraded to it with the "Once per server" steps in `docs/runbook-apps.md`: only Caddy was remade, `hostit deploy --check` reported no apps and no problems, and `verify.sh --on-server` passed 10 with the two app checks skipped. The same day the first real app, a public static site, went through `docs/runbook-apps.md` from its first release tag to a path under the bare domain, with no step failing. An app behind the login has not been through yet, and the workflow for apps with a Dockerfile has never run. `docs/apps.md` says what was built and how it differs from the first design.
+Phase 1.5, apps, is built: `hostit deploy`, `hostit app`, two new server checks, the two commands for the owner's machine under `home/`, and two reusable image workflows. It passes the tests below. On 2026-12-04 the real server was upgraded to it with the "Once per server" steps in `docs/runbook-apps.md`: only Caddy was remade, `hostit deploy --check` reported no apps and no problems, and `verify.sh --on-server` passed 10 with the two app checks skipped. The same day the first real app, a public static site, went through `docs/runbook-apps.md` from its first release tag to a path under the bare domain, with no step failing. On 2026-12-05 the fixes that run called for were made, and a second app went through: one with a Dockerfile, behind the login, with settings and a way out. No step failed. No app with secrets or data has been through yet. `docs/apps.md` says what was built and how it differs from the first design.
 
 ## Verified
 
@@ -65,6 +65,15 @@ Phase 1.5 on the real server, 2026-12-04, with one public static app:
 - `hostit deploy` end to end: it fetched the signed instance commit, made the app's network, remade Caddy to join it, pulled the image by digest with no credential, started the app and found it healthy. All 12 server checks passed, including the two app checks. A second deploy changed nothing.
 - From outside: the app's path answers under the bare domain, the path without its closing slash redirects to it, a path that only starts with the same letters does not reach the app, and the public page and the login in front of every other name are as before.
 
+Phase 1.5 on the real server, 2026-12-05, with a second app behind the login:
+
+- `app-image.yml`, called from a public app repo on a signed tag: it built the Dockerfile, pushed and attached the build record on its first run, in under a minute.
+- `pin.sh` accepting an image built by that workflow.
+- One `hostit deploy` that fetched a new product commit and a new instance commit together and started again from the fetched copy. It made both networks for the app, remade Caddy once and did not restart it, pulled the image, wrote the settings file into the container's environment, and found the app healthy by asking for it under its own name. The app answers only to that name.
+- The same deploy remade the first app under the init process, and all 12 server checks passed with two apps.
+- The app's way out: from inside its container, the outside services it needs answer.
+- From outside: the new name goes to the Access login, as every name but the bare domain does. Through Caddy on the server, the name reaches the app.
+
 ## Not verified yet
 
 - The rebuild proof, and with it the recovery kit used in anger.
@@ -74,9 +83,9 @@ Phase 1.5 on the real server, 2026-12-04, with one public static app:
 
 For Phase 1.5:
 
-- An app behind the login on the real server, and with it settings, secrets, a way out and the identity header.
+- A person signing in through the login and using an app behind it. The owner has to do that. The identity header reaching an app on the real server goes with it: the one app behind the login does not read it.
+- An app with secrets on the real server.
 - The edge check noticing a Caddy made from the older Compose file. The test server never has one, and the real server was upgraded in the right order.
-- `app-image.yml`, the workflow for apps with a Dockerfile. It has never run.
 - `pin.sh` refusing a real image. Every refusal is tested with stand-ins for `docker` and `gh`. Only the accepting path has met the real ones.
 - The step back in `hostit deploy` to the previous commit, after a refusal or a settings file that does not load. The fetch itself has worked once on the real server. The test deploys a checkout that is already in place.
 - Deploy refusing a network of an app's name that hostit did not make, and check 42 noticing one.
@@ -104,6 +113,13 @@ These are gaps in the runbook, not in the scripts:
 - **The first bootstrap of the upgrade ends with success even when its fetch failed.** Look for the line that names the new commit before running `edge up`.
 - **Pushing the workflow file to the app's main branch runs that repo's other workflows too.** Only the tag runs the image build.
 
+## Lessons from the second app
+
+- **An app that checks the Host header needs its address in its settings, exactly.** The app that went through refuses to start if the address has a capital letter, a closing slash or a port. Copy the domain from `instance.conf`.
+- **`new-app.sh` assumes port 8080 and no way out.** Pass `--port`, and set `HOSTIT_APP_EGRESS` by hand.
+- **An app's own checks can fail on the push that adds the workflow file,** for reasons that have nothing to do with it, such as a dependency audit that has found something new since the last push. The image build does not wait for them. Read which step failed.
+- **The app's own health path may be of no use.** One that answers only from inside the container cannot be asked from Caddy. Use a page that needs no sign-in.
+
 ## Known limits
 
 - Updating an image means editing a digest in `images.conf` by hand. Automation is Phase 3.
@@ -121,6 +137,6 @@ These are gaps in the runbook, not in the scripts:
 ## Next
 
 1. Fold the lessons above into `docs/runbook-phase-1.md`.
-2. Take a second app through, one that runs behind the login and has settings and a way out. That run is the first proof of `app-image.yml` and the identity header.
+2. Have the owner sign in and use the second app, and add the family to the Access policy. Then an app with a secret and a private image.
 3. Phase 2: the backup vault on the NAS, the nightly job, the recovery kit check and the first restore drill. Its backup set is the per-app data folders that Phase 1.5 defines.
 4. In parallel: the Watch It accounts change request.
