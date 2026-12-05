@@ -224,8 +224,14 @@ set_paths() {
 
 # verify_commit REPO_DIR COMMIT
 # True only when COMMIT carries a good signature from a key in the signer list.
+# Git picks the verifier from the signature itself, so the other kinds are
+# turned off here: a signature that some key in a GnuPG keyring vouches for
+# is not one from the signer list.
 verify_commit() {
 	git -C "$1" \
+		-c gpg.program=false \
+		-c gpg.openpgp.program=false \
+		-c gpg.x509.program=false \
 		-c gpg.format=ssh \
 		-c gpg.ssh.program=ssh-keygen \
 		-c "gpg.ssh.allowedSignersFile=$HOSTIT_SIGNERS" \

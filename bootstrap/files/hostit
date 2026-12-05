@@ -12,6 +12,8 @@ Usage: hostit COMMAND [ARGS]
   bootstrap [--check]        rerun stage 1 from the verified checkout
   lockdown                   run stage 2, the firewall
   edge up|down|status|logs   manage the edge stack (tunnel, Caddy, hello)
+  deploy [--check]           fetch the signed commits and make the apps match
+  app status|logs NAME       look at the apps
   secrets                    decrypt the instance secrets into memory again
 USAGE
 }
@@ -48,6 +50,8 @@ verify) run verify/verify.sh "$@" ;;
 bootstrap) run bootstrap/bootstrap.sh "$@" ;;
 lockdown) run bootstrap/lockdown.sh "$@" ;;
 edge) run stacks/edge/edge.sh "$@" ;;
+deploy) run stacks/app/deploy.sh "$@" ;;
+app) run stacks/app/app.sh "$@" ;;
 secrets) exec /usr/local/sbin/hostit-secrets "$@" ;;
 -h | --help | help | "") usage ;;
 *)

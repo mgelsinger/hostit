@@ -1,6 +1,8 @@
 # Apps: from a repo to a name under the domain
 
-Status: design, written 2026-12-04. The owner accepted the image route (built in CI, pulled by digest) the same day. Nothing in this document is built yet. Phase 1 ends at the edge stack and a hello page. This is the plan for the step after it, called Phase 1.5 here, and how it fits with Phase 2 (backups) and Phase 3 (image updates).
+Status: built, 2026-12-04, and not yet used on a real server. The section "What was built, and what was not" near the end says where the code differs from the first design. `docs/runbook-apps.md` has the steps.
+
+Phase 1 ends at the edge stack and a hello page. This is the step after it, called Phase 1.5 here, and how it fits with Phase 2 (backups) and Phase 3 (image updates).
 
 The goal is that adding an app is one signed commit to the instance repo and one command on the server. No DNS change, no tunnel change, no Cloudflare change, no new key.
 
@@ -33,10 +35,12 @@ An app is one container image. hostit will run it only if all of this holds. Eac
 
 An app that cannot meet the contract does not run on hostit. There is no exceptions list. A third-party image is held to the same contract as one of the owner's own.
 
+The image needs no shell, no `curl` and no health check of its own. hostit asks the health path from the Caddy container, the one thing that can reach the app.
+
 Two things an app may rely on:
 
-- **The login has already happened.** Every request has passed Cloudflare Access. Caddy passes the signed-in person's email to the app in one header, `X-Hostit-User`, and removes any copy of that header a client sent. An app with no accounts of its own can ignore it. An app with per-person data should use it instead of keeping passwords.
-- **Nothing else can reach it.** Not another app, not the internet, not the admin side.
+- **The login has already happened.** Every request has passed Cloudflare Access. Caddy passes the signed-in person's email to the app in one header, `X-Hostit-User`, and replaces any copy of that header a client sent. An app with no accounts of its own can ignore it. An app with per-person data should use it instead of keeping passwords. The value comes from the header Cloudflare Access adds. An app that guards something serious should also check the signed token Access sends in `Cf-Access-Jwt-Assertion`.
+- **Nothing else can reach it.** Not another app, not the internet, not the admin side. That includes asking Caddy: Caddy sits on every app's network to pass requests on, but it listens only on its address in the tunnel-side network, so an app that sends Caddy a request gets no answer.
 
 ## What an app is, in the instance repo
 
@@ -49,21 +53,28 @@ caddy/sites/notes.caddy        the route
 secrets/notes/*.age            its secrets, plus their lines in secrets/manifest.conf
 ```
 
-`app.conf` uses the same format as `instance.conf`: one `NAME="value"` per line, parsed and validated, never executed.
+`app.conf` uses the same format as `instance.conf`: one `NAME="value"` per line, parsed and validated, never executed. Only the keys below are accepted. A misspelt key is an error, and an `app.conf` cannot set anything that belongs to the instance.
 
 ```
 # apps/notes/app.conf
 HOSTIT_APP_IMAGE="ghcr.io/example/notes:1.4.0@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+# The GitHub repo the image is built from. The pin command checks it.
+HOSTIT_APP_SOURCE="example/notes"
 HOSTIT_APP_PORT="8080"
+HOSTIT_APP_HEALTH="/healthz"
+# One user ID and one group ID per app, between 10100 and 59999, never shared.
 HOSTIT_APP_USER="10101:10101"
 HOSTIT_APP_MEMORY="256m"
-HOSTIT_APP_HEALTH="/healthz"
+# Scratch folders, kept in memory. The default is /tmp.
+HOSTIT_APP_TMPFS="/tmp"
 # Where the image keeps its data. Empty means the app holds nothing.
 HOSTIT_APP_DATA="/data"
 # "yes" only for data that can be thrown away, such as a cache.
 HOSTIT_APP_DATA_DISPOSABLE="no"
 # "yes" gives the app a second network with a way out to the internet.
 HOSTIT_APP_EGRESS="no"
+# For a public static app only: its path under the bare domain.
+# HOSTIT_APP_PUBLIC_PATH="/walk"
 ```
 
 The site file stays hand-readable, one per app, as it is today:
@@ -75,21 +86,24 @@ http://notes.{$HOSTIT_DOMAIN} {
 }
 ```
 
-`hostit_app` is a snippet in the product's Caddyfile. It holds the `reverse_proxy` line and the identity header handling, so that part is written once and every app gets it.
+`hostit_app` is a snippet in the product's Caddyfile. It holds the `reverse_proxy` line and the identity header handling, so that part is written once and every app gets it. A site file must not set `bind`: where Caddy listens is decided once, in the product's Caddyfile, and deploy refuses a site file that tries.
+
+A few names cannot be used for an app, because they already mean something on the networks Caddy sits on: `app`, `caddy`, `cloudflared`, `hello`, `site`, `localhost`, anything starting with `hostit-`, and anything ending in `-out`.
 
 Removing an app is deleting those files in one signed commit. The deploy command stops the container. It never deletes a data folder: it moves the folder aside with the date in its name and says so.
 
 ## How an app runs on the server
 
-One generic stack in the product, `stacks/app/`, runs every ordinary app. It is the edge stack's hardened base (read-only, no capabilities, no new privileges, process limit, memory limit, non-root) with the values from `app.conf` filled in, plus small overlay files that are added only when `app.conf` asks: one for a data folder, one for secrets, one for a way out.
+The code in `stacks/app/` runs every app the same way. From the validated values in `app.conf` it renders one small Compose file per app: the edge stack's hardened base (read-only, no capabilities, no new privileges, process limit, memory limit, non-root), plus a data folder, secrets and a way out only when `app.conf` asks. Every value has passed a strict pattern before it is written into that file.
 
 - **One network per app.** Each app gets its own internal network, and Caddy joins each one. Apps cannot reach each other. This matters because apps trust the identity header, and a shared network would let one compromised app forge it to the next. The deploy command writes one small override file that lists the app networks for Caddy.
+- **Caddy listens on the tunnel side only.** Being on an app's network would otherwise let that app send Caddy a request for another app's name, with a made-up login header. So Caddy binds its sites to its one address in the network it shares with cloudflared, and nothing listens on the app networks at all. Check `server/42-app-networks` looks at what Caddy actually listens on.
 - **A way out is opt-in.** An app with `HOSTIT_APP_EGRESS="yes"` also joins a network of its own that can reach the internet. The firewall's fence still keeps it off the WireGuard side.
 - **Data** is one folder per app under the server's data root, owned by the app's user ID and mounted at the path in `HOSTIT_APP_DATA`.
 - **Secrets** are decrypted into memory by the existing `hostit-secrets` unit, into the app's own folder, and mounted read-only.
 - **Memory is budgeted.** Every app states a limit. Deploy adds the limits up and refuses a commit that promises more than three quarters of the server's memory.
 
-An app that needs more than one container (an app and its own database, say) may bring `apps/NAME/compose.yaml` instead of using the generic stack. The same checks apply to every container in it, and it may use only its own networks.
+An app is one container. An app that needs a second one (its own database, say) is not supported yet. The plan for that is a Compose file of its own in `apps/NAME/`, held to the same checks, and it is left until an app needs it.
 
 ### One command
 
@@ -100,13 +114,14 @@ sudo hostit deploy
 It does, in order:
 
 1. Fetch both repos and move to the newest commits, only if they are signed by a listed key. This is the existing `sync_repo`.
-2. Decrypt secrets.
-3. For each folder under `apps/`: validate `app.conf`, make the data folder, pull the image by its digest, start or update the container, and wait for it to be healthy.
-4. Stop apps whose folder is gone.
-5. Recreate Caddy if a site file or the list of networks changed.
-6. Run `hostit verify --on-server` and print one line per app.
+2. Check everything before changing anything: the settings files, every `app.conf`, the rules between apps (no shared user or group ID, the memory budget, the data gate, every listed secret present), and the site files, which are loaded by the same Caddy image that will serve them. If any check fails, or a commit is refused, deploy says why, puts the instance checkout back on the commit it had before, and stops.
+3. Decrypt secrets.
+4. Join Caddy to the network of each app, and restart it if a site file changed.
+5. Stop apps whose folder is gone.
+6. For each folder under `apps/`: make the data folder, pull the image by its digest, start or update the container, and wait for its health path to answer.
+7. Run `hostit verify --on-server` and print one line per app.
 
-It is safe to run again, and it changes nothing when nothing changed. `hostit app status` and `hostit app logs NAME` cover the rest.
+It is safe to run again, and it changes nothing when nothing changed. `hostit deploy --check` does step 2 alone. `hostit app status` and `hostit app logs NAME` cover the rest.
 
 The owner runs it over SSH through WireGuard after pushing. A timer that polls for new signed commits is left for Phase 3, with the rest of the automation.
 
@@ -134,10 +149,15 @@ This was the open question. Three ways were compared, and the owner chose the re
 The weak point of B is that the owner signs a digest, not source. Someone with the GitHub login could publish an image that does not match the repo. They still cannot make the server run it, because that takes a signed commit. To keep the owner from pinning such an image by mistake, pinning is a command, not a copy and paste:
 
 ```sh
-hostit pin notes v1.4.0     # on the home machine, in the instance repo
+# on the home machine, in the instance folder
+/path/to/hostit/home/pin.sh --source-dir ~/src/notes notes v1.4.0
 ```
 
-It resolves the tag to a digest, checks the build's provenance record (which repo, which workflow, which commit), checks that the commit is one the owner signed, and only then rewrites the `HOSTIT_APP_IMAGE` line. Provenance records are not offered for every kind of repo on every plan. Where there is none, `pin` says so and the owner chooses between accepting that for the app or building it at home (C). Either way the delivery path is the same.
+It resolves the tag to a digest and checks the image's build record. Then it checks two signatures against the key in `instance.conf`, on the owner's own clones: the one on the source commit the image was built from, and the one on the hostit commit the image workflow ran from. It also checks that the record is for this tag, and that the tag in the owner's own clone points at that same source commit, so a registry tag moved onto an older build does not pass as the new release. Only then does it rewrite the `HOSTIT_APP_IMAGE` line.
+
+A build record has two kinds of content, and only one can be trusted. The signing certificate says which repo and commit started the run and which workflow at which commit ran. GitHub writes those, and the build cannot change them. The rest of the record is text the build itself supplies. So the pin command takes both commits from the certificate and nothing from the text, and it rests on the owner's signatures, not on what GitHub says about a commit. Someone with the GitHub login can push a tag or add a workflow, but cannot sign either, so the pin command refuses what they build.
+
+Build records are not offered for every kind of repo on every plan. Where there is none, `pin` says so and the owner chooses between accepting that for the app or building it at home (C). Either way the delivery path is the same.
 
 A is not chosen. It gives the strongest link from signature to running code, but it turns the production server into a build machine, breaks digest pinning, and makes a rebuild slow.
 
@@ -156,7 +176,7 @@ The bare domain is the only name without a login, and it serves static files onl
 https://example.test/walk/
 ```
 
-It is built by `static-image`, runs like any other app, sets `HOSTIT_APP_PUBLIC_PATH="/walk"` in `app.conf`, and drops one file in `caddy/public/` that the bare domain's site block imports. Anything with a server side stays behind the login. A site that is already published somewhere else can simply be linked from the public page, which costs nothing.
+It is built by `static-image`, runs like any other app, sets `HOSTIT_APP_PUBLIC_PATH="/walk"` in `app.conf`, and has `caddy/sites/walk.public` in place of a site file. The bare domain's site block imports every `.public` file. hostit cannot see inside an image to prove it is static, so it enforces what it can: a public app may have no data folder, no secrets, no settings file and no way out. Anything with a server side stays behind the login. A site that is already published somewhere else can simply be linked from the public page, which costs nothing.
 
 ## Adding an app, start to finish
 
@@ -171,8 +191,8 @@ Per release:
 
 In the instance repo:
 
-4. `hostit new-app notes` copies the template files into place. First time only.
-5. `hostit pin notes v1.4.0` writes the digest.
+4. `/path/to/hostit/home/new-app.sh --image ghcr.io/example/notes --source example/notes notes` writes the starting files. First time only.
+5. `/path/to/hostit/home/pin.sh --source-dir /path/to/notes notes v1.4.0` writes the digest.
 6. Encrypt any secrets with age and list them in the manifest. First time only.
 7. Commit, sign, push.
 
@@ -180,7 +200,7 @@ On the server:
 
 8. `sudo hostit deploy`.
 
-Then open `https://notes.example.test`. An update is steps 3, 5, 7 and 8.
+Then open `https://notes.example.test`. An update is steps 3, 5, 7 and 8. `docs/runbook-apps.md` has each step in full.
 
 ## How this fits with the other phases
 
@@ -195,40 +215,38 @@ Then open `https://notes.example.test`. An update is steps 3, 5, 7 and 8.
 
 A restore drill then has a clear shape: empty server, two scripts, `hostit deploy`, restore the data folders, and the apps are back.
 
-**Phase 3, image updates, gets smaller.** With every image pinned by digest in one line of one file, an update is a one-line change. Phase 3 becomes a job that notices a new tag, runs the same checks as `hostit pin`, and proposes the change for the owner to sign, plus the timer that makes the server deploy new signed commits by itself.
+**Phase 3, image updates, gets smaller.** With every image pinned by digest in one line of one file, an update is a one-line change. Phase 3 becomes a job that notices a new tag, runs the same checks as `home/pin.sh`, and proposes the change for the owner to sign, plus the timer that makes the server deploy new signed commits by itself.
 
 **Phase 5, the dashboard.** The health path and the app list in `apps/` are what a status page needs. Nothing more is designed here.
 
-## What has to be built
+## What was built, and what was not
 
-In the product repo, roughly in this order:
-
-1. The `app.conf` parser and its validation, with unit tests, reusing `bootstrap/lib/common.sh`.
-2. `stacks/app/`: the generic stack and its overlays.
-3. `hostit deploy` and `hostit app`, including the Caddy network override and the `hostit_app` snippet.
-4. The data gate and the memory budget.
-5. New server checks: no two apps share a network; every app is healthy; every app with data is disposable or backed up; no app with a public path sits outside the static stack.
-6. The integration test grows a sample app, and proves each new check fails when its guard is broken.
-7. The two reusable workflows.
-8. `hostit new-app` and `hostit pin` for the home machine.
-9. A runbook for adding an app, and new rows in the threat model.
-
-Each new tool the home machine needs (the GitHub CLI for the provenance check, for one) gets its line in `docs/DECISIONS.md` when it is added. The server needs nothing new.
-
-## Threat model changes this would bring
-
-To be added to `docs/threat-model.md` when the work is built, not before.
-
-| Threat | Control |
+| Piece | Where |
 | --- | --- |
-| A stolen GitHub login publishes a bad image | The server runs only digests named in a signed commit, and `hostit pin` checks where an image came from before the owner signs |
-| One compromised app reaches another | One internal network per app |
-| An app forges who is signed in | Caddy sets the identity header and strips any copy from the request. Only Caddy can reach an app |
-| An app fills the server's memory | Limits on every container and a budget checked at deploy |
-| Data lost with the server | The data gate now, Phase 2 backups after |
+| App settings: parsing, validation, the rules between apps, the rendered Compose file | `stacks/app/lib.sh` |
+| `hostit deploy` | `stacks/app/deploy.sh` |
+| `hostit app status` and `hostit app logs` | `stacks/app/app.sh` |
+| The `hostit_app` and `hostit_public` snippets | `stacks/edge/Caddyfile` |
+| Caddy joining each app's network | An override file that deploy writes and `stacks/edge/edge.sh` includes |
+| Two new server checks | `verify/checks/server/42-app-networks.sh` and `46-apps.sh` |
+| The two reusable workflows | `.github/workflows/app-image.yml` and `static-image.yml` |
+| The home commands | `home/new-app.sh` and `home/pin.sh` |
+| The steps | `docs/runbook-apps.md` |
 
-Accepted, not defended:
+Where the code differs from the first design:
 
-- The registry and the CI service are trusted to the extent described above. If the registry is down, running apps keep running but nothing new deploys and a rebuild waits.
-- An app with a way out can send what it holds anywhere. Give egress only to apps that need it.
-- Everyone on the Access list can open every app, unless a narrower Access application is made for one name.
+- **One rendered Compose file per app, not a stack with overlay files.** A list of scratch folders cannot be passed through one variable, and a rendered file is easier to test.
+- **Health is asked from the Caddy container, not from inside the app.** Small images have no tool to ask with.
+- **A public app's Caddy file is `caddy/sites/NAME.public`,** next to the site files, so the edge stack needs no second mount.
+- **The home commands are scripts in `home/`,** not subcommands of `hostit`, which exists only on the server.
+- **No check proves a public app is static.** Deploy enforces what it can see: no data, no secrets, no settings, no way out.
+- **Caddy binds to the tunnel side only.** The first build let Caddy listen on every network it was on. A review before the first commit showed that an app could then reach other apps through Caddy, so that was closed.
+- **The pin command needs the app's clone,** and checks the owner's signature on the workflow's commit as well as the source commit. The first build read the source commit from a part of the build record that a build can write.
+
+Not built:
+
+- An app with more than one container.
+- The timer that deploys new signed commits by itself. It belongs to Phase 3.
+- Anything for backups. `backups_ready` in `stacks/app/lib.sh` is the one place Phase 2 changes to lift the data gate.
+
+What the tests cover and what they do not is in `docs/STATUS.md`.

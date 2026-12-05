@@ -1,5 +1,9 @@
 # The public page at the bare domain. Static files only, and the one
 # hostname that is not behind the Cloudflare Access login.
+#
+# Public static apps add a path here: each one drops a NAME.public file in
+# this folder, and the import below picks it up.
 http://{$HOSTIT_DOMAIN} {
+	import /etc/caddy/sites/*.public
 	reverse_proxy site:8080
 }

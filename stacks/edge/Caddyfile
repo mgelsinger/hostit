@@ -1,17 +1,48 @@
 # hostit edge: Caddy routes each hostname to its app.
 #
-# TLS ends at Cloudflare, and only cloudflared can reach this container, so
-# Caddy speaks plain HTTP on the internal network and manages no certificates.
-# One site file per app lives in the instance folder under caddy/sites/.
+# TLS ends at Cloudflare, so Caddy speaks plain HTTP and manages no
+# certificates. One site file per app lives in the instance folder under
+# caddy/sites/: NAME.caddy for an app with a name of its own, NAME.public for
+# a public static app served as a path under the bare domain.
+#
+# Caddy also sits on every app's network, to pass requests on. It must not
+# take requests from there: an app could then ask for another app by name and
+# say who is signed in. So every site listens only on Caddy's address in the
+# tunnel-side network, found through a name that exists only there (set in
+# compose.yaml). A site file must not set "bind" itself.
 
 {
 	admin off
 	auto_https off
 	persist_config off
+	default_bind hostit-edge-in
+}
+
+# An app behind the login: "import hostit_app NAME PORT" in its site file.
+# Cloudflare Access has already signed the person in. Their email is passed to
+# the app in X-Hostit-User, and setting it here replaces any copy of that
+# header the client sent.
+(hostit_app) {
+	reverse_proxy {args[0]}:{args[1]} {
+		header_up X-Hostit-User {http.request.header.Cf-Access-Authenticated-User-Email}
+	}
+}
+
+# A public static app under the bare domain: "import hostit_public NAME PORT
+# /PATH" in caddy/sites/NAME.public. Nobody is signed in here, so the identity
+# header is removed.
+(hostit_public) {
+	redir {args[2]} {args[2]}/
+	handle_path {args[2]}/* {
+		reverse_proxy {args[0]}:{args[1]} {
+			header_up -X-Hostit-User
+		}
+	}
 }
 
 # For the container health check only.
 :8081 {
+	bind 127.0.0.1
 	respond /healthz "ok" 200
 	respond 404
 }

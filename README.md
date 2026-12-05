@@ -2,7 +2,7 @@
 
 hostit runs a household's own web apps on one small server, behind a login, with no open web ports. It is a set of plain scripts and files, not a control panel.
 
-This is Phase 1: a locked-down server that serves one hello page behind Cloudflare Access, built by two scripts and proven by a verify command. Deploys, backups and the dashboard come in later phases.
+Phase 1 is a locked-down server that serves one hello page behind Cloudflare Access, built by two scripts and proven by a verify command. Phase 1.5 adds apps: one signed commit and one command put an app at a name under your domain. Backups and the dashboard come in later phases.
 
 ## How it fits together
 
@@ -22,7 +22,7 @@ your devices   -> WireGuard          -> SSH on the server
 | Repo | Holds |
 | --- | --- |
 | This one, the product | Scripts, the edge stack, the checks, docs. Nothing private |
-| Your instance repo, private | Your domain, public keys, image versions, site files and encrypted secrets |
+| Your instance repo, private | Your domain, public keys, image versions, your apps, site files and encrypted secrets |
 
 `instance.example/` is the starting point for the instance folder.
 
@@ -44,6 +44,22 @@ sudo hostit verify --on-server        # every gate as a check
 verify/verify.sh --from-outside path/to/instance/instance.conf
 ```
 
+## Adding an app
+
+An app is one container image that meets a short contract: non-root, read-only, one data folder, one port. In the instance repo it is one small settings file and one Caddy file. `docs/runbook-apps.md` has the steps.
+
+```sh
+# on your own machine, in the instance folder:
+path/to/hostit/home/new-app.sh --image ghcr.io/OWNER/notes --source OWNER/notes notes
+path/to/hostit/home/pin.sh --source-dir path/to/notes notes v1.0.0   # looks up the digest, checks where the image came from
+git add -A && git commit -S -m "Add notes" && git push
+
+# on the server:
+sudo hostit deploy                           # checks everything first, then starts it
+```
+
+The login is already in front of the new name. There is no DNS, tunnel or Cloudflare change.
+
 ## What the scripts install
 
 Everything comes from Ubuntu's or Docker's signed apt repositories: WireGuard tools, nftables, Docker Engine with Compose, age, git, unattended-upgrades. Docker's apt key is checked against its published fingerprint before use. Nothing is piped from the internet into a shell.
@@ -63,7 +79,8 @@ test/integration/run.sh   # a throwaway server and home machine in Docker
 
 ## More
 
-- `docs/apps.md`: the design for adding apps, not built yet
+- `docs/apps.md`: how apps run here, and why
+- `docs/runbook-apps.md`: adding an app, step by step
 - `docs/threat-model.md`: what this defends against and what it accepts
 - `docs/recovery-kit.md`: what to keep offline so you can rebuild
 - `docs/DECISIONS.md`: why things are the way they are

@@ -20,6 +20,12 @@ Break any of these and a check in `verify/` should fail. If it does not, add the
 
 - No container publishes a port. Traffic reaches apps only through the tunnel and Caddy.
 - No container mounts the Docker socket, runs as root, or has a writable root filesystem.
+- Every container runs an image named by digest, and a signed commit is the only thing that can change which one.
+- Each app sits on a network of its own, shared only with Caddy. No app can reach another.
+- Caddy listens only on loopback and on its address in the tunnel-side network. Nothing on an app's network can send it a request.
+- `home/pin.sh` trusts only the signing certificate of a build record, never the record's own text, and wants the owner's signature on the source commit and on the workflow's commit.
+- `hostit deploy` checks everything before it changes anything, and a refused commit changes nothing.
+- An `app.conf` is parsed, never executed, and can set only app settings.
 - The firewall lives in its own nftables table. Nothing ever runs `flush ruleset`, which would wipe Docker's rules.
 - Containers cannot reach the WireGuard interface.
 - The server checks out a commit only if it is signed by a key in `/etc/hostit/allowed_signers`. That file is never written from a repo after first setup.
@@ -30,10 +36,10 @@ Break any of these and a check in `verify/` should fail. If it does not, add the
 ```sh
 test/unit.sh                  # fast, touches only a temporary folder
 test/integration/run.sh       # needs Docker; builds a throwaway server and a throwaway home machine
-shellcheck -x -P bootstrap -P verify bootstrap/*.sh bootstrap/lib/*.sh verify/*.sh verify/checks/*/*.sh stacks/edge/edge.sh
+shellcheck -x -P bootstrap -P verify -P stacks/app bootstrap/*.sh bootstrap/lib/*.sh bootstrap/files/hostit bootstrap/files/hostit-secrets verify/*.sh verify/checks/*/*.sh stacks/edge/edge.sh stacks/app/*.sh home/*.sh test/unit.sh test/integration/run.sh
 ```
 
-Run the unit tests and shellcheck before calling a change done. Run the integration test when a change touches bootstrap, lockdown, the firewall rules or a server check.
+Run the unit tests and shellcheck before calling a change done. Run the integration test when a change touches bootstrap, lockdown, the firewall rules, a server check, deploy or the edge stack.
 
 ## Where things are
 
@@ -44,9 +50,22 @@ Run the unit tests and shellcheck before calling a change done. Run the integrat
 | `bootstrap/lib/common.sh` | Settings parsing, validation, change tracking |
 | `bootstrap/files/` | Config templates, units and the helper commands installed on the server |
 | `stacks/edge/` | cloudflared, Caddy and the hello page |
+| `stacks/app/lib.sh` | App settings: parsing, validation, the rules between apps, the rendered Compose file |
+| `stacks/app/deploy.sh` | `hostit deploy`: fetch, check everything, then start, update and stop apps |
+| `stacks/app/app.sh` | `hostit app status` and `hostit app logs` |
+| `home/` | Commands for the owner's own machine: `new-app.sh` and `pin.sh` |
+| `.github/workflows/` | Reusable workflows that app repos call to build their images |
 | `verify/verify.sh` | Runs the checks. One file per check under `verify/checks/` |
 | `instance.example/` | Starting point for an instance folder |
-| `docs/` | Runbook, recovery kit, threat model, decisions, status |
+| `docs/` | Runbooks, the apps design, recovery kit, threat model, decisions, status |
+
+## Changing how apps run
+
+`docs/apps.md` is the design and `docs/runbook-apps.md` is how the owner uses it. Keep both true when the code changes.
+
+- A new app setting is a new key in `APP_KEYS` in `stacks/app/lib.sh`, a rule in `app_validate`, a unit test, and a line in the sample `app.conf` in `docs/apps.md`. Add keys, do not rename them: instance repos depend on the names.
+- Every value that reaches the rendered Compose file must have passed a strict pattern first. That is what keeps a setting from breaking out of its place in the file.
+- The workflows pin every action to a commit. When you update one, look the commit up, do not guess it.
 
 ## Adding a check
 

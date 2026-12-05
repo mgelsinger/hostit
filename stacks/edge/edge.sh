@@ -30,10 +30,19 @@ for f in "$HOSTIT_INSTANCE_DIR/instance.conf" "$HOSTIT_INSTANCE_DIR/images.conf"
 	}
 done
 
+# "hostit deploy" writes this file. It joins Caddy to each app's network, so
+# every edge command must include it or Caddy would lose its apps.
+APPS_OVERRIDE="${HOSTIT_STATE_DIR:-/var/lib/hostit}/edge.apps.yaml"
+
 compose() {
+	local extra=()
+	if [ -r "$APPS_OVERRIDE" ]; then
+		extra=(--file "$APPS_OVERRIDE")
+	fi
 	docker compose \
 		--project-name hostit-edge \
 		--file "$SCRIPT_DIR/compose.yaml" \
+		"${extra[@]}" \
 		--env-file "$HOSTIT_INSTANCE_DIR/instance.conf" \
 		--env-file "$HOSTIT_INSTANCE_DIR/images.conf" \
 		"$@"
@@ -43,7 +52,9 @@ cmd="${1:-}"
 [ "$#" -gt 0 ] && shift
 case "$cmd" in
 up)
-	/usr/local/sbin/hostit-secrets
+	# One app's secret that cannot be read must not keep the edge down. The
+	# edge needs only the tunnel token, which is tested next.
+	/usr/local/sbin/hostit-secrets || echo "edge: some secrets could not be decrypted (see above)" >&2
 	[ -s /run/hostit/secrets/edge/tunnel-token ] || {
 		echo "edge: the tunnel token was not decrypted. Check secrets/manifest.conf and secrets/edge/tunnel-token.age in the instance folder." >&2
 		exit 1

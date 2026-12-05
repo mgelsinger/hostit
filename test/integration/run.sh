@@ -7,7 +7,15 @@
 # guards and rollback, starts the edge stack, runs both verify modes, breaks
 # things on purpose to prove each check notices, and reboots the server.
 #
+# Then it deploys three sample apps from a signed commit, proves they are
+# fenced off from each other, feeds deploy commits it must refuse, and removes
+# an app.
+#
 # What it cannot prove, because a container is not a VPS:
+#   - containers coming back after a reboot (the test server's Docker storage
+#     is memory only, so the reboot here starts with no containers)
+#   - "hostit deploy" fetching from GitHub, and with it the step that puts the
+#     checkout back after a refused commit. Deploys here use --no-fetch
 #   - the Cloudflare side (no tunnel, no Access), so cloudflared never turns
 #     healthy and the two Access checks are not run
 #   - kernel WireGuard (it uses the userspace implementation)
@@ -220,6 +228,7 @@ vps hostit verify --on-server >"$W/verify-server.log" 2>&1
 sed 's/^/      /' "$W/verify-server.log" | cut -c1-150
 expect_grep "nine server checks pass" '^9 passed, 1 failed' "$W/verify-server.log"
 expect_grep "the one failure is edge health" '^FAIL +45-edge-health' "$W/verify-server.log"
+expect_fail "and only for cloudflared: Caddy carries the name it listens on" grep -F 'older Compose file' "$W/verify-server.log"
 
 say "break things on purpose: each check must notice"
 docker exec "$VPS" nft flush chain inet hostit forward
@@ -261,6 +270,139 @@ sed 's/^/      /' "$W/verify-outside.log" | cut -c1-150
 expect_grep "no common port is open from outside" '^SKIP +10-open-ports +nothing open' "$W/verify-outside.log"
 expect_grep "SSH is closed on the public address" '^PASS +20-ssh-public-closed' "$W/verify-outside.log"
 expect_grep "SSH works over the tunnel" '^PASS +30-ssh-over-wireguard' "$W/verify-outside.log"
+
+say "apps: three sample apps from one signed commit"
+# The sample apps are the pinned Caddy image, which serves a page on port 80
+# when started with no arguments. "echo" keeps its own Caddyfile in its data
+# folder, so it can answer with the identity header it was given.
+push_instance() { # MESSAGE: sign what is in $W/inst and move the server's checkout to it
+	# The checkout moves with git, as a real fetch does. Replacing the folder
+	# would pull the mounted site folders out from under the running containers.
+	git -C "$W/inst" add -A
+	git -C "$W/inst" "${G[@]}" commit -q -S -m "$1"
+	docker exec "$VPS" rm -rf /root/inst-push
+	docker cp "$W/inst" "$VPS:/root/inst-push" >/dev/null
+	docker exec "$VPS" chown -R root:root /root/inst-push
+	docker exec "$VPS" bash -c 'cd /opt/hostit-instance && git fetch -q /root/inst-push main && git reset -q --hard FETCH_HEAD && git clean -qfd'
+}
+sample_app() { # NAME UID [extra lines]
+	local n="$1" u="$2"
+	shift 2
+	mkdir -p "$I/apps/$n"
+	{
+		printf 'HOSTIT_APP_IMAGE="%s"\nHOSTIT_APP_PORT="80"\nHOSTIT_APP_USER="%s:%s"\n' "$CADDY" "$u" "$u"
+		printf 'HOSTIT_APP_MEMORY="64m"\nHOSTIT_APP_HEALTH="/"\nHOSTIT_APP_TMPFS="/data /config"\n'
+		[ "$#" -eq 0 ] || printf '%s\n' "$@"
+	} >"$I/apps/$n/app.conf"
+}
+via_caddy() { # HOST PATH [HEADER]: the body of a request sent through Caddy
+	# shellcheck disable=SC2086
+	docker exec "$VPS" docker run --rm --network hostit-edge_proxy --entrypoint wget "${CADDY%@*}" \
+		-q -T 5 -O - --header "Host: $1" ${3:+--header "$3"} "http://caddy$2"
+}
+sample_app notes 10101 'HOSTIT_APP_DATA="/srv/notes"' 'HOSTIT_APP_DATA_DISPOSABLE="yes"'
+sample_app echo 10102 'HOSTIT_APP_DATA="/etc/caddy"' 'HOSTIT_APP_DATA_DISPOSABLE="yes"' 'HOSTIT_APP_EGRESS="yes"'
+sample_app walk 10103 'HOSTIT_APP_PUBLIC_PATH="/walk"'
+printf 'http://notes.{$HOSTIT_DOMAIN} {\n\timport hostit_app notes 80\n}\n' >"$I/caddy/sites/notes.caddy"
+printf 'http://echo.{$HOSTIT_DOMAIN} {\n\timport hostit_app echo 80\n}\n' >"$I/caddy/sites/echo.caddy"
+printf 'import hostit_public walk 80 /walk\n' >"$I/caddy/sites/walk.public"
+printf ':80 {\n\trespond "user=[{http.request.header.X-Hostit-User}]"\n}\n' >"$W/echo.Caddyfile"
+docker exec "$VPS" install -d -m 700 -o 10102 -g 10102 /srv/hostit/data/echo
+docker cp "$W/echo.Caddyfile" "$VPS:/srv/hostit/data/echo/Caddyfile" >/dev/null
+docker exec "$VPS" chown 10102:10102 /srv/hostit/data/echo/Caddyfile
+push_instance "test: three apps"
+
+vps hostit deploy --check >"$W/deploy-check.log" 2>&1
+expect_grep "deploy --check finds three apps and no problems" '3 app\(s\) in the instance, no problems' "$W/deploy-check.log"
+expect_fail "deploy --check starts nothing" docker exec "$VPS" docker inspect hostit-app-notes
+vps hostit deploy --no-fetch >"$W/deploy1.log" 2>&1
+sed 's/^/      /' "$W/deploy1.log" | cut -c1-150 | tail -n 22
+for a in notes echo walk; do
+	expect_grep "deploy starts $a and it answers its health path" "^$a +healthy" "$W/deploy1.log"
+done
+expect_grep "the container baseline holds for the apps too" '^PASS +40-containers' "$W/deploy1.log"
+expect_grep "each app is on its own network" '^PASS +42-app-networks +3 app' "$W/deploy1.log"
+expect_grep "each app runs its pinned image and is healthy" '^PASS +46-apps +3 app' "$W/deploy1.log"
+expect_fail "deploy waits for the restarted Caddy before it runs the checks" grep -F 'caddy is not healthy' "$W/deploy1.log"
+expect_ok "caddy routes an app's name to the app" via_caddy notes.example.test /
+expect_ok "a public app is served as a path under the bare domain" via_caddy example.test /walk/
+via_caddy example.test / >"$W/bare.out" 2>&1
+expect_grep "the public page is still at the bare domain" 'The public page' "$W/bare.out"
+via_caddy echo.example.test / "Cf-Access-Authenticated-User-Email: pat@example.test" >"$W/echo-a.out" 2>&1
+expect_grep "the app is told who signed in" '^user=\[pat@example\.test\]$' "$W/echo-a.out"
+via_caddy echo.example.test / "X-Hostit-User: forged@example.test" >"$W/echo-b.out" 2>&1
+expect_grep "an identity header sent by the client is replaced" '^user=\[\]$' "$W/echo-b.out"
+expect_ok "an app's data folder is made for its own user" docker exec "$VPS" bash -c '[ "$(stat -c "%a %u:%g" /srv/hostit/data/notes)" = "700 10101:10101" ]'
+expect_fail "one app cannot reach another" docker exec "$VPS" docker exec hostit-app-notes wget -q -T 4 -O /dev/null http://hostit-app-echo/
+ECHO_IP="$(docker exec "$VPS" docker inspect hostit-app-echo --format '{{(index .NetworkSettings.Networks "hostit-app-echo").IPAddress}}')"
+expect_fail "not even by address" docker exec "$VPS" docker exec hostit-app-notes wget -q -T 4 -O /dev/null "http://$ECHO_IP/"
+CADDY_ON_NOTES="$(docker exec "$VPS" docker inspect hostit-edge-caddy-1 --format '{{(index .NetworkSettings.Networks "hostit-app-notes").IPAddress}}')"
+expect_ok "Caddy is on the app's network, to pass requests on" test -n "$CADDY_ON_NOTES"
+expect_fail "an app cannot ask Caddy for another app, by name" docker exec "$VPS" docker exec hostit-app-notes wget -q -T 4 -O /dev/null --header "Host: echo.example.test" http://caddy/
+expect_fail "or by Caddy's address on the app's own network" docker exec "$VPS" docker exec hostit-app-notes wget -q -T 4 -O /dev/null --header "Host: echo.example.test" "http://$CADDY_ON_NOTES/"
+expect_fail "an app has no way out unless it asks" docker exec "$VPS" docker exec hostit-app-notes sh -c 'ip route | grep -q default'
+expect_ok "an app that asks gets a way out" docker exec "$VPS" docker exec hostit-app-echo sh -c 'ip route | grep -q default'
+vps hostit deploy --no-fetch >"$W/deploy2.log" 2>&1
+expect_fail "a second deploy changes nothing" grep -F 'change:' "$W/deploy2.log"
+vps hostit app status >"$W/app-status.log" 2>&1
+expect_grep "hostit app status lists the apps" '^walk +healthy' "$W/app-status.log"
+
+say "apps: a bad commit is refused before anything changes"
+refused() { # NAME PATTERN: commit what is in $W/inst, expect deploy to refuse it
+	push_instance "test: $1"
+	vps hostit deploy --no-fetch >"$W/refused.log" 2>&1
+	if grep -Eq -- "$2" "$W/refused.log" && grep -Fq 'Nothing was changed' "$W/refused.log"; then ok "$1"; else
+		bad "$1"
+		tail -n 4 "$W/refused.log"
+	fi
+}
+cp "$I/apps/notes/app.conf" "$W/notes.keep"
+sed -i 's/@sha256:[0-9a-f]*//' "$I/apps/notes/app.conf"
+refused "an image that is not pinned by digest is refused" 'notes: HOSTIT_APP_IMAGE'
+cp "$W/notes.keep" "$I/apps/notes/app.conf"
+sed -i 's/DISPOSABLE="yes"/DISPOSABLE="no"/' "$I/apps/notes/app.conf"
+refused "data that is not disposable is refused until backups exist" 'backups do not exist yet'
+cp "$W/notes.keep" "$I/apps/notes/app.conf"
+printf 'http://broken.{$HOSTIT_DOMAIN} {\n\tno_such_directive\n}\n' >"$I/caddy/sites/broken.caddy"
+refused "a site file Caddy cannot load is refused" 'site files do not load'
+rm "$I/caddy/sites/broken.caddy"
+expect_ok "the apps kept running through the refusals" via_caddy notes.example.test /
+
+say "apps: break things on purpose"
+push_instance "test: back to three good apps"
+vps hostit deploy --no-fetch >"$W/deploy3.log" 2>&1
+f="$(server_fails)"
+[ -z "${f// /}" ] && ok "with the good commit back, the checks pass" || bad "with the good commit back, the checks pass ($f)"
+docker exec "$VPS" docker network connect hostit-app-echo hostit-app-notes
+f="$(server_fails)"
+case "$f" in *42-app-networks*) ok "an app joined to another app's network: caught by the network check" ;; *) bad "an app joined to another app's network: caught ($f)" ;; esac
+docker exec "$VPS" docker network disconnect hostit-app-echo hostit-app-notes
+docker exec "$VPS" docker stop hostit-app-walk >/dev/null
+f="$(server_fails)"
+case "$f" in *46-apps*) ok "a stopped app: caught by the apps check" ;; *) bad "a stopped app: caught ($f)" ;; esac
+docker exec "$VPS" docker start hostit-app-walk >/dev/null
+# Caddy told to listen everywhere again, as it did before it was limited to
+# the tunnel side. The signature check fails too, since the file was edited.
+docker exec "$VPS" sed -i '/default_bind/d' /opt/hostit/stacks/edge/Caddyfile
+docker exec "$VPS" docker restart hostit-edge-caddy-1 >/dev/null
+sleep 3
+f="$(server_fails)"
+case "$f" in *42-app-networks*) ok "Caddy listening on the app networks: caught by the network check" ;; *) bad "Caddy listening on the app networks: caught ($f)" ;; esac
+docker exec "$VPS" git -C /opt/hostit checkout -q -- stacks/edge/Caddyfile
+docker exec "$VPS" docker restart hostit-edge-caddy-1 >/dev/null
+sleep 3
+f="$(server_fails)"
+[ -z "${f// /}" ] && ok "after putting the apps back, the checks pass again" || bad "after putting the apps back, the checks pass again ($f)"
+
+say "apps: removing an app keeps its data"
+rm -r "$I/apps/notes" "$I/caddy/sites/notes.caddy"
+push_instance "test: remove notes"
+vps hostit deploy --no-fetch >"$W/deploy4.log" 2>&1
+expect_fail "the removed app's container is gone" docker exec "$VPS" docker inspect hostit-app-notes
+expect_fail "its network is gone" docker exec "$VPS" docker network inspect hostit-app-notes
+expect_ok "its data was moved aside, not deleted" docker exec "$VPS" bash -c 'ls -d /srv/hostit/data/.removed/notes-* >/dev/null && [ ! -e /srv/hostit/data/notes ]'
+expect_fail "its name no longer routes anywhere" via_caddy notes.example.test /
+expect_ok "the other apps are untouched" via_caddy example.test /walk/
 
 say "reboot the server"
 docker restart "$VPS" >/dev/null
