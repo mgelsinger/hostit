@@ -17,6 +17,8 @@ sudo hostit deploy --check
 
 Success: `check finished: 0 app(s) in the instance, no problems`.
 
+The first bootstrap ends with success even when its fetch failed. Before `edge up`, look in its output for `the product repo is now at` followed by the new commit. If the line is missing, run that bootstrap again.
+
 Why `edge up` matters: the new Caddyfile makes Caddy listen on a name that only a Caddy container made from the new Compose file has. The first bootstrap puts the new Caddyfile on disk, and the Caddy that is already running keeps working with the old one in memory, but it could not start again. `edge up` remakes it, with a pause of a few seconds for every name. `hostit verify --on-server` says so if this step was missed.
 
 If you plan to serve public static apps, add one line to `caddy/sites/site.caddy` in your instance folder, inside the block for the bare domain and above its `reverse_proxy` line:
@@ -25,7 +27,9 @@ If you plan to serve public static apps, add one line to `caddy/sites/site.caddy
 import /etc/caddy/sites/*.public
 ```
 
-`instance.example/caddy/sites/site.caddy` shows it in place.
+`instance.example/caddy/sites/site.caddy` shows it in place. Without that line a public app still deploys and reports healthy, and its path is answered by the public page instead.
+
+On Windows, run the scripts under `home/` in Git Bash, with paths written as `/d/...` or `D:/...`. A bare `bash` in PowerShell starts WSL.
 
 ## 1. Make the image meet the contract (you, once per app)
 
@@ -98,6 +102,8 @@ GitHub does not offer provenance records for every kind of repo on every plan. I
 git tag -s v1.4.0 -m "1.4.0"
 git push origin v1.4.0
 ```
+
+The tag must point at a commit you signed, or step 5 refuses the image. Check before you push the tag: `git log -1 --format=%G?` prints `G` for a signed commit. If an unsigned commit was already tagged and built, leave that tag alone, make a signed commit and release the next version.
 
 The workflow pushes `ghcr.io/OWNER/REPO:v1.4.0`. The first time, the package is private if the repo is private. A private image needs the pull credential in "Private images" below.
 

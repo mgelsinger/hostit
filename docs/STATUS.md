@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-04, after Phase 1.5 (apps) was built and tested off the server.
+Last updated: 2026-12-04, after the first app went through Phase 1.5 on the real server.
 
 ## Where things stand
 
@@ -8,7 +8,7 @@ Phase 1 runs on a real server. The owner worked through `docs/runbook-phase-1.md
 
 The rebuild proof (step 15) was not done. The owner chose to skip it because it needs the hosting panel, the root password, new deploy keys and the tunnel token again. Recovery time is therefore unmeasured.
 
-Phase 1.5, apps, is built: `hostit deploy`, `hostit app`, two new server checks, the two commands for the owner's machine under `home/`, and two reusable image workflows. It passes the tests below. It has not run on a real server, no real app has gone through it, and the workflows have never run. `docs/apps.md` says what was built and how it differs from the first design.
+Phase 1.5, apps, is built: `hostit deploy`, `hostit app`, two new server checks, the two commands for the owner's machine under `home/`, and two reusable image workflows. It passes the tests below. On 2026-12-04 the real server was upgraded to it with the "Once per server" steps in `docs/runbook-apps.md`: only Caddy was remade, `hostit deploy --check` reported no apps and no problems, and `verify.sh --on-server` passed 10 with the two app checks skipped. The same day the first real app, a public static site, went through `docs/runbook-apps.md` from its first release tag to a path under the bare domain, with no step failing. An app behind the login has not been through yet, and the workflow for apps with a Dockerfile has never run. `docs/apps.md` says what was built and how it differs from the first design.
 
 ## Verified
 
@@ -53,6 +53,14 @@ On the real server, 2026-12-04:
 - `verify.sh --from-outside` from WSL on Windows, run as root in an Ubuntu 24.04 distribution with `nmap`, `curl` and `dnsutils`.
 - The untouched-domain check: the other domain's nameservers matched the recorded baseline.
 
+Phase 1.5 on the real server, 2026-12-04, with one public static app:
+
+- The upgrade of a Phase 1 server by the "Once per server" steps. Only Caddy was remade.
+- `static-image.yml`, called from a public app repo on a signed tag: it built, pushed and attached the build record on its first run, in about half a minute. The package came out public, as the repo is.
+- `pin.sh` against the real registry and a real build record, run in Git Bash on Windows: the digest lookup, the two commits read from the record's certificate, the owner's signature on both, and the tag.
+- `hostit deploy` end to end: it fetched the signed instance commit, made the app's network, remade Caddy to join it, pulled the image by digest with no credential, started the app and found it healthy. All 12 server checks passed, including the two app checks. A second deploy changed nothing.
+- From outside: the app's path answers under the bare domain, the path without its closing slash redirects to it, a path that only starts with the same letters does not reach the app, and the public page and the login in front of every other name are as before.
+
 ## Not verified yet
 
 - The rebuild proof, and with it the recovery kit used in anger.
@@ -62,11 +70,11 @@ On the real server, 2026-12-04:
 
 For Phase 1.5:
 
-- Anything on a real server. The server needs the "Once per server" steps in `docs/runbook-apps.md` before `hostit deploy` exists there: bootstrap, `hostit edge up`, bootstrap again. The `edge up` in the middle must not be skipped, or Caddy cannot start after its next restart.
-- The edge check noticing a Caddy made from the older Compose file. The test server never has one.
-- The two image workflows. They have never run. The first real app will show whether they build, push and attest as written.
-- `pin.sh` against a real registry and a real build record. The names of the two certificate fields it reads are taken from the GitHub CLI's documentation and are untested. If they are wrong it refuses to pin, it does not pin wrongly.
-- The fetch at the start of `hostit deploy`, and its step back to the previous commit after a refusal or a settings file that does not load. The test deploys a checkout that is already in place.
+- An app behind the login on the real server, and with it settings, secrets, a way out and the identity header.
+- The edge check noticing a Caddy made from the older Compose file. The test server never has one, and the real server was upgraded in the right order.
+- `app-image.yml`, the workflow for apps with a Dockerfile. It has never run.
+- `pin.sh` refusing a real image. Every refusal is tested with stand-ins for `docker` and `gh`. Only the accepting path has met the real ones.
+- The step back in `hostit deploy` to the previous commit, after a refusal or a settings file that does not load. The fetch itself has worked once on the real server. The test deploys a checkout that is already in place.
 - Deploy refusing a network of an app's name that hostit did not make, and check 42 noticing one.
 - Deploy carrying on when one app's secret cannot be decrypted.
 - Pulling a private image with the registry secret.
@@ -85,6 +93,13 @@ These are gaps in the runbook, not in the scripts:
 - **A first SSH connection can time out at the host key question** if it waits longer than the server's login grace time. Retrying works.
 - **A Windows ssh-agent holding the admin key** made the later steps much smoother, for the owner and for agents. Worth suggesting in step 4. The signing key should stay out of it.
 
+## Lessons from the first app
+
+- **On Windows, run `new-app.sh` and `pin.sh` in Git Bash,** with paths written as `/d/...` or `D:/...`. A bare `bash` in PowerShell starts WSL, which has no `gh`.
+- **The tagged commit in the app's repo must be signed before the tag is pushed.** An unsigned one builds without complaint and is refused later, at the pin step, and the way out is a new signed commit and a new tag.
+- **The first bootstrap of the upgrade ends with success even when its fetch failed.** Look for the line that names the new commit before running `edge up`.
+- **Pushing the workflow file to the app's main branch runs that repo's other workflows too.** Only the tag runs the image build.
+
 ## Known limits
 
 - Updating an image means editing a digest in `images.conf` by hand. Automation is Phase 3.
@@ -95,10 +110,12 @@ These are gaps in the runbook, not in the scripts:
 - Until backups exist, deploy refuses any app whose data is not marked disposable.
 - Nothing deploys on its own. The owner runs `hostit deploy` after pushing.
 - Each deploy waits for the edge stack to report healthy before it starts apps, which adds a few minutes when the tunnel cannot connect. With a working tunnel it is seconds.
+- Deploy does not notice a public app whose route nothing imports. If the bare domain's site file lacks the `import /etc/caddy/sites/*.public` line, the app starts and reports healthy while its path is answered by the public page. `new-app.sh` warns, and nothing refuses.
+- Adding an app pauses every name twice, for a few seconds each: once when Caddy is remade to join the app's network, and again when it is restarted to load the new route. The second pause is not needed.
 
 ## Next
 
 1. Fold the lessons above into `docs/runbook-phase-1.md`.
-2. Phase 1.5 on the real server: update the server's checkout, then take one small app with no data through `docs/runbook-apps.md` from its first release to its name under the domain. That run is the first proof of the workflows, `pin.sh` and the fetch in deploy. Fix what it shows before a second app.
+2. Fix the two limits the first app showed: refuse a public app whose route nothing imports, and remake Caddy once, not twice, when an app is added. Then take a second app through, one that runs behind the login and has settings and a way out. That run is the first proof of `app-image.yml` and the identity header.
 3. Phase 2: the backup vault on the NAS, the nightly job, the recovery kit check and the first restore drill. Its backup set is the per-app data folders that Phase 1.5 defines.
 4. In parallel: the Watch It accounts change request.
