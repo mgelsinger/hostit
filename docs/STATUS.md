@@ -140,14 +140,14 @@ For Phase 1.5:
 - Apps starting again after a real reboot. The test server keeps Docker's state in memory, so it cannot show this.
 - Cloudflare replacing a login header the client sends. Caddy's own handling is tested. Cloudflare's is taken from its documentation.
 
-For Phase 2, where nothing has met a real server yet:
+For Phase 2. On 2026-12-05 it met a real server for the first time, by the first-setup steps in `docs/runbook-backups.md`: bootstrap twice, the list of keys, the first set, a vault on a network share, a pull from Git Bash on Windows with the Windows ssh and its agent, the proof with a key, and check 47 passing. Then the first app with data: its set was pulled, the app's data was emptied on purpose, and `backup-restore.sh` put it back from the vault. The app's own checksum of its library matched the original, and the drill took 38 seconds for a 14 KB archive. The scheduled task from the runbook was registered and ran once, hidden, and ended `ok`. Still not verified:
 
-- All of it on the real server: the upgrade by the first-setup steps in `docs/runbook-backups.md`, the timer firing by itself at night, a real app stopped, copied and started, and how long that takes.
-- A real vault: a pull over the real WireGuard tunnel into a folder on a network share, and the vault's free-space test there.
-- The home scripts in Git Bash on Windows against a real server, with the Windows ssh and the Windows ssh-agent. On Windows so far: `backup-pull.sh --init` and one pull against a stand-in for ssh, in Git Bash on a local folder, and the wrapper script from the runbook under Windows PowerShell with a stand-in for the pull.
-- The scheduled task in the runbook. It was never registered, so the job starting hidden in the signed-in session and the box it shows on a failure are both untried. So is the cron line.
+- The timer firing by itself at night, and how long a larger app is stopped for its copy.
+- The vault's free-space test on a network share.
+- The box the scheduled task shows on a failure. So is the cron line.
 - An identity file protected by a passphrase, which age must ask for from inside the restore script.
-- A restore of real data, the restore drill and its time, and a rebuild of an empty server in the order the runbook gives.
+- A `--check` with a key kept off the machine that pulls. The drill used the key on that machine.
+- A rebuild of an empty server in the order the runbook gives.
 - Apps that a backup left stopped being started at a real boot. The test server keeps Docker's state in memory.
 - A run that is cut off by the unit's two hour limit or by a real shutdown, and one cut off in the middle of a copy. With the real Docker, the integration test stops the nightly unit while an app is slow to stop, and nothing else. A run ended in the middle of a copy, and a restore ended by a signal, have met only the stand-in docker of the unit test.
 - Free space on a real disk. The rules are tested with a margin made larger than the disk, never by filling one, and never in a vault on a network share.
@@ -204,6 +204,6 @@ These are gaps in the runbook, not in the scripts:
 
 1. Fold the lessons above into `docs/runbook-phase-1.md`.
 2. Have the owner sign in and use the second app, and add the family to the Access policy. Then an app with a secret and a private image.
-3. Phase 2 on the real server, by `docs/runbook-backups.md` from the top: the owner signs and merges the change, chooses the keys, makes the vault on the NAS, and does the first run, pull and proof. Then the nightly pull job, the key in the recovery kit, the first app with data, and the restore drill with its time written down.
+3. Phase 2 follow-ups on the real server: see one night's set arrive by itself, see the failure box of the pull job once, and open a backup with the key from the recovery kit.
 4. Later hardening for backups: an SSH key that can only pull, and a snapshot command for apps that should not stop every night.
 5. In parallel: the Watch It accounts change request.
