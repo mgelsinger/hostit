@@ -8,7 +8,7 @@
 # same format as instance.conf: one HOSTIT_APP_NAME="value" per line. Nothing
 # in it is executed, and only the keys listed below are accepted.
 
-APP_KEYS="HOSTIT_APP_IMAGE HOSTIT_APP_PORT HOSTIT_APP_USER HOSTIT_APP_MEMORY HOSTIT_APP_HEALTH HOSTIT_APP_DATA HOSTIT_APP_DATA_DISPOSABLE HOSTIT_APP_EGRESS HOSTIT_APP_TMPFS HOSTIT_APP_PUBLIC_PATH HOSTIT_APP_SOURCE"
+APP_KEYS="HOSTIT_APP_IMAGE HOSTIT_APP_PORT HOSTIT_APP_USER HOSTIT_APP_MEMORY HOSTIT_APP_HEALTH HOSTIT_APP_DATA HOSTIT_APP_DATA_DISPOSABLE HOSTIT_APP_EGRESS HOSTIT_APP_TMPFS HOSTIT_APP_PUBLIC_PATH HOSTIT_APP_PUBLIC_NAME HOSTIT_APP_SOURCE"
 
 # Names the edge stack already uses on the networks Caddy sits on, names that
 # mean something else when Caddy looks them up ("app" is the service name in
@@ -131,7 +131,16 @@ app_defaults() {
 	HOSTIT_APP_EGRESS="${HOSTIT_APP_EGRESS:-no}"
 	HOSTIT_APP_TMPFS="${HOSTIT_APP_TMPFS-/tmp}"
 	HOSTIT_APP_PUBLIC_PATH="${HOSTIT_APP_PUBLIC_PATH:-}"
+	HOSTIT_APP_PUBLIC_NAME="${HOSTIT_APP_PUBLIC_NAME:-no}"
 	HOSTIT_APP_SOURCE="${HOSTIT_APP_SOURCE:-}"
+}
+
+# app_is_public: true when the loaded app is open to everyone, with no login.
+# There are two ways: a path under the bare domain (HOSTIT_APP_PUBLIC_PATH),
+# or the app's own name with the login switched off for that one name at
+# Cloudflare (HOSTIT_APP_PUBLIC_NAME). The same rules hold for both.
+app_is_public() {
+	[ -n "${HOSTIT_APP_PUBLIC_PATH:-}" ] || [ "${HOSTIT_APP_PUBLIC_NAME:-no}" = yes ]
 }
 
 # app_validate NAME
@@ -157,8 +166,12 @@ app_validate() {
 		valid_container_path "$p" || app_problem "$name: HOSTIT_APP_TMPFS entry '$p' is not an absolute path"
 		[ "$p" != "$HOSTIT_APP_DATA" ] || app_problem "$name: $p cannot be both the data folder and a temporary folder"
 	done
+	[[ "$HOSTIT_APP_PUBLIC_NAME" =~ ^(yes|no)$ ]] || app_problem "$name: HOSTIT_APP_PUBLIC_NAME must be yes or no"
 	if [ -n "$HOSTIT_APP_PUBLIC_PATH" ]; then
 		valid_public_path "$HOSTIT_APP_PUBLIC_PATH" || app_problem "$name: HOSTIT_APP_PUBLIC_PATH must be one lowercase path part, like /walk"
+		[ "$HOSTIT_APP_PUBLIC_NAME" != yes ] || app_problem "$name: set HOSTIT_APP_PUBLIC_PATH or HOSTIT_APP_PUBLIC_NAME, not both"
+	fi
+	if app_is_public; then
 		# A public app holds nothing and reaches nothing.
 		[ -z "$HOSTIT_APP_DATA" ] || app_problem "$name: a public app may not have a data folder"
 		[ "$HOSTIT_APP_EGRESS" = no ] || app_problem "$name: a public app may not have a way out"
@@ -166,6 +179,11 @@ app_validate() {
 	if [ -n "$HOSTIT_APP_SOURCE" ]; then
 		[[ "$HOSTIT_APP_SOURCE" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || app_problem "$name: HOSTIT_APP_SOURCE must look like owner/repo"
 	fi
+}
+
+# site_uses FILE SNIPPET: true when a site file imports the named snippet.
+site_uses() {
+	grep -Eq "^[[:space:]]*import[[:space:]]+$2([[:space:]]|\$)" "$1"
 }
 
 # app_has_secrets INSTANCE_DIR NAME: true when the manifest lists a secret in
@@ -324,9 +342,28 @@ apps_plan() {
 			[ ! -e "$inst/caddy/sites/$name.caddy" ] || app_problem "$name: a public app may not also have caddy/sites/$name.caddy"
 			[ ! -e "$dir/env" ] || app_problem "$name: a public app may not have an env file"
 			! app_has_secrets "$inst" "$name" || app_problem "$name: a public app may not have secrets"
+		elif [ "$HOSTIT_APP_PUBLIC_NAME" = yes ]; then
+			[ -r "$inst/caddy/sites/$name.caddy" ] || app_problem "$name: needs a site file at caddy/sites/$name.caddy"
+			[ ! -e "$inst/caddy/sites/$name.public" ] || app_problem "$name: has caddy/sites/$name.public but no HOSTIT_APP_PUBLIC_PATH"
+			[ ! -e "$dir/env" ] || app_problem "$name: a public app may not have an env file"
+			! app_has_secrets "$inst" "$name" || app_problem "$name: a public app may not have secrets"
+			# Nobody is signed in at a public name, so its route must be the
+			# one that throws the identity header away. A route of its own, or
+			# the one for apps behind the login, would pass on whatever name
+			# a stranger chose to send.
+			if [ -r "$inst/caddy/sites/$name.caddy" ]; then
+				site_uses "$inst/caddy/sites/$name.caddy" hostit_open || app_problem "$name: a public app's site file must use the public route: import hostit_open $name ${HOSTIT_APP_PORT:-PORT}"
+				! site_uses "$inst/caddy/sites/$name.caddy" hostit_app || app_problem "$name: a public app's site file may not use hostit_app, the route for apps behind the login"
+				! grep -Eq '^[[:space:]]*reverse_proxy([[:space:]]|$)' "$inst/caddy/sites/$name.caddy" || app_problem "$name: a public app's site file may not have a reverse_proxy line of its own. Use: import hostit_open $name ${HOSTIT_APP_PORT:-PORT}"
+			fi
 		else
 			[ -r "$inst/caddy/sites/$name.caddy" ] || app_problem "$name: needs a site file at caddy/sites/$name.caddy"
 			[ ! -e "$inst/caddy/sites/$name.public" ] || app_problem "$name: has caddy/sites/$name.public but no HOSTIT_APP_PUBLIC_PATH"
+			# The reverse mistake: a route that says "public" on an app that
+			# app.conf keeps behind the login. One of the two is wrong.
+			if [ -r "$inst/caddy/sites/$name.caddy" ] && site_uses "$inst/caddy/sites/$name.caddy" hostit_open; then
+				app_problem "$name: its site file uses hostit_open, the public route, but app.conf does not say HOSTIT_APP_PUBLIC_NAME=\"yes\""
+			fi
 			while IFS= read -r owner; do
 				[ -z "$owner" ] || [ "$owner" = "$user" ] || app_problem "$name: secrets/manifest.conf gives one of its secrets to $owner, but the app runs as ${user:-nobody}"
 			done <<<"$(app_secret_owners "$inst" "$name")"

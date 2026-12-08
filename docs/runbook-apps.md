@@ -124,7 +124,7 @@ That writes `apps/notes/app.conf` and `caddy/sites/notes.caddy`. Open `app.conf`
 
 Plain settings for the app itself go in `apps/notes/env`, one `NAME=value` per line. No secrets there.
 
-For a static site, add `--static`. For one that is open to everyone at `example.test/walk/`, add `--public /walk`: that writes `caddy/sites/walk.public` in place of a site file. A public app can have no data, no secrets, no settings and no way out.
+For a static site, add `--static`. For one that is open to everyone at `example.test/walk/`, add `--public /walk`: that writes `caddy/sites/walk.public` in place of a site file. For one that is open to everyone at its own name, `walk.example.test`, add `--public-name`, and after the deploy do the one step under "A public app at its own name" below. A public app can have no data, no secrets, no settings and no way out.
 
 Secrets, if the app has any: make the folder `secrets/notes`, encrypt each one as `secrets/notes/NAME.age` the way `secrets/README.md` describes, and list it in `secrets/manifest.conf` with the app's own user, the one in `HOSTIT_APP_USER`:
 
@@ -174,6 +174,32 @@ Success: one line per app ending in `healthy`, and the checks end with `0 failed
 
 Then open `https://notes.example.test`. The Access login appears first, as it does for every name under the domain.
 
+## A public app at its own name
+
+Every name under the domain is behind the login until you say otherwise. This makes one static app open to everyone at its own name, `walk.example.test` here. Do the two halves in this order: the route on the server is what makes sure the app is never told that someone signed in.
+
+1. **On the server.** The app's `app.conf` says `HOSTIT_APP_PUBLIC_NAME="yes"`, and its site file uses the public route:
+
+   ```
+   http://walk.{$HOSTIT_DOMAIN} {
+   	import hostit_open walk 8080
+   }
+   ```
+
+   `new-app.sh --public-name` writes both. For an app that is already running behind the login, change those two by hand. It must have no data folder, no secrets, no `env` file and no way out, and deploy refuses it otherwise. Commit, sign, push, and run `sudo hostit deploy`. The app is still behind the login at this point.
+
+2. **At Cloudflare (you).** In Zero Trust, under Access controls, Applications, add a self-hosted application for the public hostname `walk.example.test`: the exact name, no wildcard. Give it one policy with the action Bypass and the rule Include, Everyone. Leave the wildcard application as it is. The more exact name wins for this one name, and the wildcard goes on covering every other. Cloudflare's page on the Bypass action: <https://developers.cloudflare.com/cloudflare-one/access-controls/policies/>
+
+3. **Prove it.** From your PC, with WireGuard connected:
+
+   ```sh
+   verify/verify.sh --from-outside /path/to/instance-repo/instance/instance.conf
+   ```
+
+   Success: `48-app-logins` passes and says how many apps are public and how many are behind the login. Then open `https://walk.example.test` in a private browser window: the app appears with no login. Open another app's name in the same window: the login appears.
+
+To take it back, delete that Access application. The wildcard covers the name again at once. Then set `app.conf` and the site file back and deploy.
+
 ## Afterwards
 
 | To | Do |
@@ -214,6 +240,10 @@ The server needs a credential that can read your packages and nothing else.
 | `refused: backups: backup/recipients.txt line N ...` | The list of keys that can open backups has a line that is not an age public key, or it lists the server's own key. Deploy refuses the commit for that whatever the apps hold. Fix the line |
 | `a backup or restore is running, try again in a minute` | The nightly backup, or a restore, holds the lock. Nothing was changed. Deploy again when it is done |
 | `refused: caddy: the site files do not load` | A site file has a mistake. Every app would have gone down with it, so nothing was touched |
+| `refused: NAME: a public app's site file must use the public route: import hostit_open NAME PORT` | `app.conf` says `HOSTIT_APP_PUBLIC_NAME="yes"` but the site file still has `import hostit_app`. Change that line to `import hostit_open NAME PORT` |
+| `refused: NAME: its site file uses hostit_open, the public route, but app.conf does not say HOSTIT_APP_PUBLIC_NAME="yes"` | The reverse. Decide which the app is, and make the two files agree |
+| `48-app-logins` fails with `NAME is PUBLIC and its app.conf does not say so` | The login is off at Cloudflare for an app that should have one. In Zero Trust, find the Access application for that name with a Bypass policy and delete it |
+| `48-app-logins` fails with `NAME is marked public but ... asks for the login` | The Access application with the Bypass policy is missing, or is for another name. See "A public app at its own name" |
 | `refused: NAME: no route in the site files sends requests to NAME:PORT` | The app would have started with nothing leading to it. Make the name and the port in its site file match `app.conf`. For a public app, also check that the bare domain's site file has the `import /etc/caddy/sites/*.public` line from "Once per server" |
 | `refused: caddy: the site files load, but their routes could not be listed` | Not a mistake in the commit. A throwaway container on the server did not run. Deploy again, and if it repeats, look at Docker on the server |
 | `could not pull its image` | A private image without the credential above, a digest that was deleted from the registry, or an image not built for `linux/amd64` |

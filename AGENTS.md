@@ -24,6 +24,7 @@ Break any of these and a check in `verify/` should fail. If it does not, add the
 - Each app sits on a network of its own, shared only with Caddy. No app can reach another.
 - Caddy listens only on loopback and on its address in the tunnel-side network. Nothing on an app's network can send it a request.
 - `home/pin.sh` trusts only the signing certificate of a build record, never the record's own text, and wants the owner's signature on the source commit and on the workflow's commit.
+- An app is open to everyone only if its `app.conf` says so. A public app holds no data, secrets or settings and has no way out, its route removes the identity header, and check `48-app-logins` fails when any other app answers without the login.
 - `hostit deploy` checks everything before it changes anything, and a refused commit changes nothing.
 - An `app.conf` is parsed, never executed, and can set only app settings.
 - The firewall lives in its own nftables table. Nothing ever runs `flush ruleset`, which would wipe Docker's rules.

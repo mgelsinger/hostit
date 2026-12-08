@@ -339,6 +339,53 @@ rmdir "$AI/apps/Bad_Name"
 mkdir -p "$T/data/cache"
 breaks "a data folder owned by someone else is refused" 'its data folder belongs to'
 rmdir "$T/data/cache"
+
+# A public app at a name of its own: the same rules as a public path, and a
+# route that throws the identity header away.
+cp "$AI/apps/walk/app.conf" "$T/walk.keep"
+mv "$AI/caddy/sites/walk.public" "$T/walk.public.keep"
+walk_named() { # [extra lines]: walk as a public app at its own name
+	app_conf walk 10102 'HOSTIT_APP_PUBLIC_NAME="yes"' 'HOSTIT_APP_TMPFS="/data /config"' "$@"
+}
+walk_named
+printf 'import hostit_open walk 8080\n' >"$AI/caddy/sites/walk.caddy"
+expect_ok "a public app at a name of its own passes the plan" plan
+app_parse "$AI/apps/walk/app.conf" >/dev/null && app_defaults
+expect_ok "it counts as public" app_is_public
+expect_eq "and is asked for its health by its own name" "$(app_host walk)" "walk.example.test"
+app_parse "$AI/apps/notes/app.conf" >/dev/null && app_defaults
+expect_fail "an app that says nothing is not public" app_is_public
+app_reset
+walk_named 'HOSTIT_APP_EGRESS="yes"'
+breaks "a public app at its own name may not have a way out" 'walk: a public app may not have a way out'
+walk_named 'HOSTIT_APP_DATA="/data"' 'HOSTIT_APP_DATA_DISPOSABLE="yes"'
+breaks "nor a data folder" 'walk: a public app may not have a data folder'
+walk_named
+printf 'A=b\n' >"$AI/apps/walk/env"
+breaks "nor an env file" 'walk: a public app may not have an env file'
+rm "$AI/apps/walk/env"
+printf 'walk/x.age 10102:10102 0400\n' >>"$AI/secrets/manifest.conf"
+breaks "nor secrets" 'walk: a public app may not have secrets'
+sed -i '$d' "$AI/secrets/manifest.conf"
+walk_named 'HOSTIT_APP_PUBLIC_PATH="/walk"'
+breaks "an app cannot be public both ways" 'set HOSTIT_APP_PUBLIC_PATH or HOSTIT_APP_PUBLIC_NAME, not both'
+app_conf walk 10102 'HOSTIT_APP_PUBLIC_NAME="maybe"' 'HOSTIT_APP_TMPFS="/data /config"'
+breaks "HOSTIT_APP_PUBLIC_NAME takes only yes or no" 'HOSTIT_APP_PUBLIC_NAME must be yes or no'
+walk_named
+printf 'import hostit_app walk 8080\n' >"$AI/caddy/sites/walk.caddy"
+breaks "a public app whose route is the one for apps behind the login is refused" "walk: a public app's site file must use the public route"
+breaks "and the message names the route that is wrong" 'may not use hostit_app'
+printf 'import hostit_open walk 8080\nreverse_proxy walk:8080\n' >"$AI/caddy/sites/walk.caddy"
+breaks "so is one with a route of its own beside the public one" 'may not have a reverse_proxy line of its own'
+printf 'import hostit_open walk 8080\n' >"$AI/caddy/sites/walk.caddy"
+printf 'import hostit_open notes 8080\n' >"$AI/caddy/sites/notes.caddy"
+breaks "the public route on an app that app.conf keeps behind the login is refused" 'notes: its site file uses hostit_open'
+printf 'x\n' >"$AI/caddy/sites/notes.caddy"
+mv "$AI/caddy/sites/walk.caddy" "$AI/caddy/sites/walk.public"
+breaks "a public app at its own name needs a site file, not a path file" 'walk: needs a site file at caddy/sites/walk.caddy'
+rm "$AI/caddy/sites/walk.public"
+mv "$T/walk.public.keep" "$AI/caddy/sites/walk.public"
+cp "$T/walk.keep" "$AI/apps/walk/app.conf"
 expect_ok "after putting everything back, the plan passes again" plan
 
 # The rendered Compose files.
@@ -383,6 +430,73 @@ expect_eq "with no apps, the Caddy override is empty" "$(edge_override | tail -n
 edge_override notes cache >"$T/edge.apps.yaml"
 has "the Caddy override joins each app network" "$T/edge.apps.yaml" 'hostit-app-cache: {}'
 
+# ---- the outside check for who sees which app -----------------------------
+# Check 48 with a stand-in for curl that answers from a table: one line per
+# URL with the status and where it redirects to.
+LI="$T/logininst"
+mkdir -p "$LI/apps/notes" "$LI/apps/walk" "$LI/apps/demo" "$T/cbin"
+printf 'HOSTIT_APP_HEALTH="/healthz"\n' >"$LI/apps/notes/app.conf"
+printf 'HOSTIT_APP_HEALTH="/healthz"\nHOSTIT_APP_PUBLIC_NAME="yes"\n' >"$LI/apps/walk/app.conf"
+printf 'HOSTIT_APP_HEALTH="/"\nHOSTIT_APP_PUBLIC_PATH="/demo"\n' >"$LI/apps/demo/app.conf"
+cat >"$T/cbin/curl" <<'CURL'
+#!/usr/bin/env bash
+url="${!#}"
+while read -r u code dest; do
+	if [ "$u" = "$url" ]; then
+		printf '%s %s' "$code" "$dest"
+		exit 0
+	fi
+done <"$CURL_TABLE"
+printf '000 '
+exit 6
+CURL
+chmod +x "$T/cbin/curl"
+LOGIN="https://team.cloudflareaccess.com/cdn-cgi/access/login/x"
+check48() { # prints the one line the check ends with
+	(
+		SCRIPT_DIR="$ROOT/verify"
+		HOSTIT_INSTANCE_DIR="$LI"
+		HOSTIT_DOMAIN="example.test"
+		PATH="$T/cbin:$PATH"
+		export CURL_TABLE="$T/curl.table"
+		# shellcheck source=../verify/lib.sh
+		. "$ROOT/verify/lib.sh"
+		# shellcheck source=../verify/checks/outside/48-app-logins.sh
+		. "$ROOT/verify/checks/outside/48-app-logins.sh"
+		PROBLEMS=""
+		run_check
+	) 2>&1 | tail -n 1
+}
+c48() { # NAME PATTERN
+	local out
+	out="$(check48)"
+	if grep -Eq -- "$2" <<<"$out"; then ok "$1"; else bad "$1 (got: $out)"; fi
+}
+table() { # NOTES WALK DEMO: what each app's address answers, as "CODE [DEST]"
+	printf 'https://notes.example.test/ %s\nhttps://walk.example.test/healthz %s\nhttps://example.test/demo/ %s\n' "$1" "$2" "$3" >"$T/curl.table"
+}
+table "302 $LOGIN" 200 200
+c48 "the login check passes when public apps answer and the rest ask for the login" '^PASS.3 app\(s\): 2 public and open to everyone, 1 behind the Access login$'
+table 200 200 200
+c48 "an app that answers with no login and is not marked public fails it" '^FAIL.*notes is PUBLIC and its app.conf does not say so'
+table "302 $LOGIN" "302 $LOGIN" 200
+c48 "a public app at its own name that still asks for the login fails it" '^FAIL.*walk is marked public but https://walk.example.test/healthz asks for the login'
+table "302 $LOGIN" 200 "302 $LOGIN"
+c48 "so does a public path that asks for the login" '^FAIL.*demo is marked public but https://example.test/demo/ asks for the login'
+table "302 $LOGIN" 404 200
+c48 "a public app that does not answer 200 fails it" '^FAIL.*walk is marked public but .* answered HTTP 404'
+table "302 https://elsewhere.example/" 200 200
+c48 "an app that redirects somewhere other than the login fails it" '^FAIL.*redirects somewhere other than the Access login'
+table 403 200 200
+c48 "an app that answers anything else with no session fails it" '^FAIL.*answered HTTP 403 with no session'
+printf 'https://walk.example.test/healthz 200\nhttps://example.test/demo/ 200\n' >"$T/curl.table"
+c48 "an app that does not answer fails it" '^FAIL.*https://notes.example.test/ did not answer'
+table "302 $LOGIN" 200 200
+printf 'HOSTIT_APP_NO_SUCH="x"\n' >>"$LI/apps/notes/app.conf"
+c48 "an app.conf that does not load fails it" '^FAIL.*notes: app.conf does not load'
+rm -r "$LI/apps/notes" "$LI/apps/walk" "$LI/apps/demo"
+c48 "with no apps the login check is skipped" '^SKIP.*the instance has no apps'
+
 # ---- home commands --------------------------------------------------------
 HI="$T/homeinst"
 mkdir -p "$HI/caddy/sites"
@@ -390,6 +504,18 @@ cp "$T/good.conf" "$HI/instance.conf"
 cp "$ROOT/instance.example/caddy/sites/site.caddy" "$HI/caddy/sites/site.caddy"
 expect_ok "new-app writes the files for an app" "$ROOT/home/new-app.sh" --instance "$HI" --image ghcr.io/example/notes --source example/notes notes
 expect_ok "new-app writes the files for a public static app" "$ROOT/home/new-app.sh" --instance "$HI" --image ghcr.io/example/walk --source example/walk --public /walk walk
+# In a folder of its own, so the apps above keep their user IDs.
+HI2="$T/homeinst2"
+mkdir -p "$HI2/caddy/sites"
+cp "$T/good.conf" "$HI2/instance.conf"
+"$ROOT/home/new-app.sh" --instance "$HI2" --image ghcr.io/example/aim --source example/aim --public-name aim >"$T/new-app-open.out" 2>&1 &&
+	ok "new-app writes the files for a public app at its own name" || bad "new-app writes the files for a public app at its own name"
+has "its app.conf says it is public at its own name" "$HI2/apps/aim/app.conf" 'HOSTIT_APP_PUBLIC_NAME="yes"'
+hasnt "and has no place for data" "$HI2/apps/aim/app.conf" 'HOSTIT_APP_DATA'
+hasnt "or for a way out" "$HI2/apps/aim/app.conf" 'HOSTIT_APP_EGRESS'
+has "its site file uses the public route" "$HI2/caddy/sites/aim.caddy" 'import hostit_open aim 8080'
+has "new-app says the login is still on until Cloudflare is told" "$T/new-app-open.out" 'stays behind the login until Cloudflare is told otherwise'
+expect_fail "new-app refuses a public path and a public name together" "$ROOT/home/new-app.sh" --instance "$HI2" --image ghcr.io/example/both --public /both --public-name both
 expect_fail "new-app refuses to overwrite an app" "$ROOT/home/new-app.sh" --instance "$HI" --image ghcr.io/example/notes notes
 expect_fail "new-app refuses a reserved name" "$ROOT/home/new-app.sh" --instance "$HI" --image ghcr.io/example/caddy caddy
 printf 'left over\n' >"$HI/caddy/sites/chess.caddy"

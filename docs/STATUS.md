@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-05, after Phase 2, backups, was built. The second app went through on the real server the same day. Backups have not been on it yet.
+Last updated: 2026-12-07, when a public app got the choice of a name of its own. Phase 2, backups, was built on 2026-12-05. The second app went through on the real server the same day. Backups have not been on it yet.
 
 ## Where things stand
 
@@ -12,9 +12,11 @@ Phase 1.5, apps, is built: `hostit deploy`, `hostit app`, two new server checks,
 
 Phase 2, backups, is built and tested off the server only. It has not run on a real server, no real vault has pulled from one, and nobody has restored real data with it. What exists: `hostit backup` with its nightly timer, the unit that starts apps again at boot, the data gate that now asks for a set that was pulled and opened, check `47-backups`, and `backup-pull.sh` and `backup-restore.sh` for the owner's machine. The owner has not yet chosen the keys, made a vault or worked through `docs/runbook-backups.md`. `docs/backups.md` says what was built and how it differs from the first design.
 
+Public apps at a name of their own are built and tested off the server only, on 2026-12-07: `HOSTIT_APP_PUBLIC_NAME`, the `hostit_open` route, `new-app.sh --public-name` and the outside check `48-app-logins`. None of it has been on the real server, and no Access application with a Bypass policy has been made at Cloudflare. `docs/runbook-apps.md`, "A public app at its own name", has the steps.
+
 ## Verified
 
-By `test/unit.sh` (472 checks) and `test/integration/run.sh` (225 checks), the second of which builds a real systemd Ubuntu 24.04 "server" and "home machine" in Docker and starts from nothing:
+By `test/unit.sh` (504 checks) and `test/integration/run.sh` (235 checks), the second of which builds a real systemd Ubuntu 24.04 "server" and "home machine" in Docker and starts from nothing:
 
 - `bootstrap.sh` finishes in one pass on a fresh system, and `--check` then reports no changes.
 - sshd uses the hostit settings even when a provider drop-in allows passwords. Root and password logins are refused.
@@ -46,8 +48,11 @@ Phase 1.5, by the same two tests:
 - Adding apps starts Caddy once, not twice. A change to the routes alone restarts it once.
 - An app that answers only to its own name is found healthy, because the health request carries that name.
 - Every app has a small first process that passes stop signals on.
+- A public app at a name of its own passes the plan only with the public route. It is refused with data, secrets, a settings file, a way out, both kinds of public at once, the route for apps behind the login, or a `reverse_proxy` line of its own. The public route on an app that `app.conf` keeps behind the login is refused too.
+- On the test server an app moves from a path under the bare domain to a name of its own in one signed commit: it answers at the name, the path is gone, and the public page is still there. The public route passes on no identity header, whether the client sends the header itself or the one the login would set, and an app behind the login is still told who signed in.
+- Check `48-app-logins`, with a stand-in for `curl`: it passes when the public apps answer and the rest land on the login. It fails for an app that answers with no login and is not marked public, a public app that still asks for the login, one that does not answer 200, a redirect to anywhere but the login, an app that does not answer and an `app.conf` that does not load.
 
-Phase 2, by `test/unit.sh` (335 of its 472 checks), run as root, with stand-ins for `docker`, `systemctl` and `ssh` and real `age` and `tar`. Run as another user, the parts that need root skip:
+Phase 2, by `test/unit.sh` (335 of its 504 checks), run as root, with stand-ins for `docker`, `systemctl` and `ssh` and real `age` and `tar`. Run as another user, the parts that need root skip:
 
 - Every name that becomes a path is matched first. A set name, a file name in a set and an app name that climb out, carry a colon or a capital, or start with `hostit`, are refused. `send` and `restore` end with status 2 for such an argument, and `send` and `ack` with status 3 for a set that is not there.
 - The manifest is written last and read strictly: one for another set, one with no `end`, with a line after the end, a file listed twice, a bad file name, a size that is not a plain number or is beyond the limit, a hash that is not 64 hex characters, no canary, or more than 64 KiB, is refused. One with Windows line ends reads the same. A set with a file missing or of the wrong size is not complete.
@@ -72,7 +77,7 @@ Phase 2, by `test/unit.sh` (335 of its 472 checks), run as root, with stand-ins 
 - The rebuild order at the vault: a pull of a new server's canary-only set into a vault that holds thirty days of sets, the last from the same day, removes none of them, and `backup-restore.sh --check --set` still opens the set from that morning. A set name that is no real date is refused by `--set` with its own message, even when the vault holds a whole set under that name.
 - `backup-restore.sh`: `--check` with and without a server and with `--set`, and a restore that hands the server the plain archive byte for byte.
 
-Phase 2, by `test/integration/run.sh` (130 of its 225 checks), on the two test machines, over WireGuard and with the real Docker:
+Phase 2, by `test/integration/run.sh` (130 of its 235 checks), on the two test machines, over WireGuard and with the real Docker:
 
 - Bootstrap installs the nightly timer, set to the time the instance names, and both units, and check 80 still finds nothing left to change. With no key listed, a run does nothing, the unit ends well and check 47 is skipped.
 - Deploy refuses a key list that names the server's own key or holds a line that is not a key. While such a commit is checked out, check 47 fails and a run refuses to encrypt. Data that matters is refused with no key listed, and with a key but no set that was pulled and opened.
@@ -139,6 +144,8 @@ For Phase 1.5:
 - Pulling a private image with the registry secret.
 - Apps starting again after a real reboot. The test server keeps Docker's state in memory, so it cannot show this.
 - Cloudflare replacing a login header the client sends. Caddy's own handling is tested. Cloudflare's is taken from its documentation.
+- A public app at a name of its own on the real server, and check `48-app-logins` against the real Cloudflare: an Access application for one exact name with a Bypass policy winning over the wildcard, and the check telling the two kinds of app apart from outside. The check has only met a stand-in for `curl`.
+- What Cloudflare does with an identity header that a stranger sends to a name with a Bypass policy. The public route removes it either way.
 
 For Phase 2. On 2026-12-05 it met a real server for the first time, by the first-setup steps in `docs/runbook-backups.md`: bootstrap twice, the list of keys, the first set, a vault on a network share, a pull from Git Bash on Windows with the Windows ssh and its agent, the proof with a key, and check 47 passing. Then the first app with data: its set was pulled, the app's data was emptied on purpose, and `backup-restore.sh` put it back from the vault. The app's own checksum of its library matched the original, and the drill took 38 seconds for a 14 KB archive. The scheduled task from the runbook was registered and ran once, hidden, and ended `ok`. Still not verified:
 
@@ -203,7 +210,8 @@ These are gaps in the runbook, not in the scripts:
 ## Next
 
 1. Fold the lessons above into `docs/runbook-phase-1.md`.
-2. Have the owner sign in and use the second app, and add the family to the Access policy. Then an app with a secret and a private image.
-3. Phase 2 follow-ups on the real server: see one night's set arrive by itself, see the failure box of the pull job once, and open a backup with the key from the recovery kit.
-4. Later hardening for backups: an SSH key that can only pull, and a snapshot command for apps that should not stop every night.
-5. In parallel: the Watch It accounts change request.
+2. Make the first app public at its own name on the real server, by "A public app at its own name" in `docs/runbook-apps.md`, and see `48-app-logins` pass from outside.
+3. Have the owner sign in and use the second app, and add the family to the Access policy. Then an app with a secret and a private image.
+4. Phase 2 follow-ups on the real server: see one night's set arrive by itself, see the failure box of the pull job once, and open a backup with the key from the recovery kit.
+5. Later hardening for backups: an SSH key that can only pull, and a snapshot command for apps that should not stop every night.
+6. In parallel: the Watch It accounts change request.

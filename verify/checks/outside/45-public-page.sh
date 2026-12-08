@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 # Gate: the bare domain serves the public page without a login, and the
-# www name is not public. The bare domain is the only hostname meant to be
-# reachable without Access, so this check also catches the reverse mistake.
+# www name is not public. Nothing is served at www, so an answer there means
+# the login is off for a name nobody chose. Apps with a name of their own
+# are the business of check 48.
 run_check() {
 	local url="https://$HOSTIT_DOMAIN/" www="https://www.$HOSTIT_DOMAIN/" code
 	need curl
@@ -18,7 +19,7 @@ run_check() {
 	esac
 	code="$(curl -sS -o /dev/null --max-time 20 -w '%{http_code}' "$www" 2>/dev/null || true)"
 	if [ "$code" = 200 ]; then
-		fail "$www answered 200 with no session. Only the bare domain may be public."
+		fail "$www answered 200 with no session. Nothing is meant to be public at that name."
 	fi
 	pass "$url is public and $www is not"
 }

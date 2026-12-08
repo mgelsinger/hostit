@@ -14,6 +14,9 @@
 #   --static           a static site built by the static-image workflow
 #   --public /PATH     serve it to everyone as a path under the bare domain.
 #                      Static sites only
+#   --public-name      serve it to everyone at its own name, with no login.
+#                      Static sites only. The login is switched off for that
+#                      one name at Cloudflare: see docs/runbook-apps.md
 #
 # NAME becomes the app's address: notes is served at notes.<your domain>.
 set -euo pipefail
@@ -30,6 +33,7 @@ SOURCE=""
 PORT=""
 STATIC=0
 PUBLIC=""
+PUBLIC_NAME=0
 NAME=""
 
 while [ "$#" -gt 0 ]; do
@@ -55,6 +59,10 @@ while [ "$#" -gt 0 ]; do
 		shift
 		;;
 	--static) STATIC=1 ;;
+	--public-name)
+		PUBLIC_NAME=1
+		STATIC=1
+		;;
 	--public)
 		[ "$#" -ge 2 ] || die "$1 needs a value"
 		PUBLIC="$2"
@@ -62,7 +70,7 @@ while [ "$#" -gt 0 ]; do
 		shift
 		;;
 	-h | --help)
-		sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'
+		sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'
 		exit 0
 		;;
 	-*) die "unknown option: $1" ;;
@@ -86,6 +94,9 @@ case "${IMAGE##*/}" in
 esac
 if [ -n "$PUBLIC" ]; then
 	valid_public_path "$PUBLIC" || die "--public must be one lowercase path part, like /walk"
+fi
+if [ -n "$PUBLIC" ] && [ "$PUBLIC_NAME" -eq 1 ]; then
+	die "choose --public /PATH or --public-name, not both"
 fi
 if [ -n "$SOURCE" ]; then
 	[[ "$SOURCE" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "--source must look like owner/repo"
@@ -138,6 +149,13 @@ EOF
 # Served to everyone, with no login, at this path under the bare domain.
 HOSTIT_APP_PUBLIC_PATH="$PUBLIC"
 EOF
+	elif [ "$PUBLIC_NAME" -eq 1 ]; then
+		cat <<EOF
+
+# Served to everyone, with no login, at its own name. The login is switched
+# off for this one name at Cloudflare: docs/runbook-apps.md says how.
+HOSTIT_APP_PUBLIC_NAME="yes"
+EOF
 	else
 		cat <<EOF
 
@@ -162,6 +180,15 @@ import hostit_public $NAME $PORT $PUBLIC
 EOF
 	grep -qF 'import /etc/caddy/sites/*.public' "$INST/caddy/sites/site.caddy" 2>/dev/null ||
 		warn "caddy/sites/site.caddy does not import the public files yet. Add this line inside its block: import /etc/caddy/sites/*.public"
+elif [ "$PUBLIC_NAME" -eq 1 ]; then
+	site="$INST/caddy/sites/$NAME.caddy"
+	cat >"$site" <<EOF
+# $NAME: a public static app at its own name, with no login.
+http://$NAME.{\$HOSTIT_DOMAIN} {
+	import hostit_open $NAME $PORT
+}
+EOF
+	warn "$NAME stays behind the login until Cloudflare is told otherwise. docs/runbook-apps.md, \"A public app at its own name\", has the one step"
 else
 	site="$INST/caddy/sites/$NAME.caddy"
 	cat >"$site" <<EOF
