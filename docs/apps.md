@@ -73,8 +73,10 @@ HOSTIT_APP_DATA="/data"
 HOSTIT_APP_DATA_DISPOSABLE="no"
 # "yes" gives the app a second network with a way out to the internet.
 HOSTIT_APP_EGRESS="no"
-# For a public static app only: its path under the bare domain.
+# For a public static app only, one of the two: its path under the bare
+# domain, or "yes" to serve it at its own name with no login.
 # HOSTIT_APP_PUBLIC_PATH="/walk"
+# HOSTIT_APP_PUBLIC_NAME="yes"
 ```
 
 The site file stays hand-readable, one per app, as it is today:
@@ -170,13 +172,28 @@ Private images need the server to hold a read-only pull credential. It is one mo
 
 ## Public pieces
 
-The bare domain is the only name without a login, and it serves static files only. That decision stands. A browser demo or a small static site that should be open to anyone is served as a path under the bare domain, not as a name of its own:
+Every app is behind the login unless its `app.conf` says it is public. A public app is a browser demo or a small static site that should be open to anyone. There are two ways to serve one, and the same rules hold for both.
+
+A path under the bare domain:
 
 ```
 https://example.test/walk/
 ```
 
-It is built by `static-image`, runs like any other app, sets `HOSTIT_APP_PUBLIC_PATH="/walk"` in `app.conf`, and has `caddy/sites/walk.public` in place of a site file. The bare domain's site block imports every `.public` file. hostit cannot see inside an image to prove it is static, so it enforces what it can: a public app may have no data folder, no secrets, no settings file and no way out. Anything with a server side stays behind the login. A site that is already published somewhere else can simply be linked from the public page, which costs nothing.
+It is built by `static-image`, runs like any other app, sets `HOSTIT_APP_PUBLIC_PATH="/walk"` in `app.conf`, and has `caddy/sites/walk.public` in place of a site file. The bare domain's site block imports every `.public` file. Nothing changes at Cloudflare, because the bare domain has no login.
+
+A name of its own:
+
+```
+https://walk.example.test/
+```
+
+It sets `HOSTIT_APP_PUBLIC_NAME="yes"` and has an ordinary site file, `caddy/sites/walk.caddy`, that uses the `hostit_open` snippet where an app behind the login uses `hostit_app`. Two things make the name public, and each has something that checks it:
+
+- On the server, the route. `hostit_open` removes the identity header, so a public app is never told that someone signed in, whatever a stranger sends. Deploy refuses a public app whose site file uses the route for apps behind the login or a `reverse_proxy` line of its own, and refuses the public route on an app that `app.conf` keeps behind the login.
+- At Cloudflare, one Access application for that exact name with a Bypass policy for everyone. A more exact name wins over the wildcard application, which goes on covering every other name. hostit cannot set this, so the outside check `48-app-logins` compares the two sides: every app marked public must answer without a login, and every other app must land on the login. A login switched off for the wrong name fails that check, and so does a public app that still asks for one.
+
+hostit cannot see inside an image to prove it is static, so it enforces what it can: a public app may have no data folder, no secrets, no settings file and no way out. Anything with a server side stays behind the login. A site that is already published somewhere else can simply be linked from the public page, which costs nothing.
 
 ## Adding an app, start to finish
 
@@ -225,9 +242,10 @@ A rebuild has a fixed order because of the gate: empty server, two scripts, the 
 | App settings: parsing, validation, the rules between apps, the rendered Compose file | `stacks/app/lib.sh` |
 | `hostit deploy` | `stacks/app/deploy.sh` |
 | `hostit app status` and `hostit app logs` | `stacks/app/app.sh` |
-| The `hostit_app` and `hostit_public` snippets | `stacks/edge/Caddyfile` |
+| The `hostit_app`, `hostit_public` and `hostit_open` snippets | `stacks/edge/Caddyfile` |
 | Caddy joining each app's network | An override file that deploy writes and `stacks/edge/edge.sh` includes |
 | Two new server checks | `verify/checks/server/42-app-networks.sh` and `46-apps.sh` |
+| The outside check for which apps ask for the login | `verify/checks/outside/48-app-logins.sh` |
 | The two reusable workflows | `.github/workflows/app-image.yml` and `static-image.yml` |
 | The home commands | `home/new-app.sh` and `home/pin.sh` |
 | The steps | `docs/runbook-apps.md` |
@@ -238,6 +256,7 @@ Where the code differs from the first design:
 - **Health is asked from the Caddy container, not from inside the app.** Small images have no tool to ask with.
 - **A public app's Caddy file is `caddy/sites/NAME.public`,** next to the site files, so the edge stack needs no second mount.
 - **The home commands are scripts in `home/`,** not subcommands of `hostit`, which exists only on the server.
+- **A public app can have a name of its own.** The first design kept every public piece under the bare domain, so that no name but that one was ever without a login. Every app now has an address of the same shape, and `HOSTIT_APP_PUBLIC_NAME` with check `48-app-logins` is what keeps "public" something the instance says and the check proves, not something set at Cloudflare alone.
 - **No check proves a public app is static.** Deploy enforces what it can see: no data, no secrets, no settings, no way out.
 - **Caddy binds to the tunnel side only.** The first build let Caddy listen on every network it was on. A review before the first commit showed that an app could then reach other apps through Caddy, so that was closed.
 - **The pin command needs the app's clone,** and checks the owner's signature on the workflow's commit as well as the source commit. The first build read the source commit from a part of the build record that a build can write.

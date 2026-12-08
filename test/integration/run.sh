@@ -338,7 +338,7 @@ sample_app walk 10103 'HOSTIT_APP_PUBLIC_PATH="/walk"'
 printf 'http://notes.{$HOSTIT_DOMAIN} {\n\timport hostit_app notes 80\n}\n' >"$I/caddy/sites/notes.caddy"
 printf 'http://echo.{$HOSTIT_DOMAIN} {\n\timport hostit_app echo 80\n}\n' >"$I/caddy/sites/echo.caddy"
 printf 'import hostit_public walk 80 /walk\n' >"$I/caddy/sites/walk.public"
-printf 'http://echo.example.test {\n\trespond "user=[{http.request.header.X-Hostit-User}]"\n}\n:80 {\n\trespond "wrong name" 421\n}\n' >"$W/echo.Caddyfile"
+printf 'http://echo.example.test {\n\trespond "user=[{http.request.header.X-Hostit-User}]"\n}\nhttp://open.example.test {\n\trespond "open=[{http.request.header.X-Hostit-User}]"\n}\n:80 {\n\trespond "wrong name" 421\n}\n' >"$W/echo.Caddyfile"
 docker exec "$VPS" install -d -m 700 -o 10102 -g 10102 /srv/hostit/data/echo
 docker cp "$W/echo.Caddyfile" "$VPS:/srv/hostit/data/echo/Caddyfile" >/dev/null
 docker exec "$VPS" chown 10102:10102 /srv/hostit/data/echo/Caddyfile
@@ -462,6 +462,35 @@ expect_fail "its network is gone" docker exec "$VPS" docker network inspect host
 expect_ok "its data was moved aside, not deleted" docker exec "$VPS" bash -c 'ls -d /srv/hostit/data/.removed/notes-* >/dev/null && [ ! -e /srv/hostit/data/notes ]'
 expect_fail "its name no longer routes anywhere" via_caddy notes.example.test /
 expect_ok "the other apps are untouched" via_caddy example.test /walk/
+
+say "apps: a public app moves from a path to a name of its own"
+# What the move takes on the server. The other half is at Cloudflare, where
+# the login is switched off for that one name, and this test cannot reach it.
+sed -i 's|^HOSTIT_APP_PUBLIC_PATH="/walk"$|HOSTIT_APP_PUBLIC_NAME="yes"|' "$I/apps/walk/app.conf"
+rm "$I/caddy/sites/walk.public"
+printf 'http://walk.{$HOSTIT_DOMAIN} {\n\timport hostit_app walk 80\n}\n' >"$I/caddy/sites/walk.caddy"
+refused "a public app whose route is the one for apps behind the login is refused" "walk: a public app's site file must use the public route"
+expect_ok "and it is still served at its path, as before" via_caddy example.test /walk/
+printf 'http://walk.{$HOSTIT_DOMAIN} {\n\timport hostit_open walk 80\n}\n' >"$I/caddy/sites/walk.caddy"
+# A second name for echo over the public route, to see from the app's side
+# what the route passes on.
+printf 'http://open.{$HOSTIT_DOMAIN} {\n\timport hostit_open echo 80\n}\n' >"$I/caddy/sites/open.caddy"
+push_instance "test: walk at a name of its own"
+vps hostit deploy --no-fetch >"$W/deploy-open.log" 2>&1
+expect_grep "the app is healthy when asked by its own name" '^walk +healthy' "$W/deploy-open.log"
+expect_ok "caddy routes the public name to the app" via_caddy walk.example.test /
+expect_fail "and the path under the bare domain is gone" via_caddy example.test /walk/
+via_caddy example.test / >"$W/bare2.out" 2>&1
+expect_grep "the public page is still at the bare domain" 'The public page' "$W/bare2.out"
+via_caddy open.example.test / "X-Hostit-User: forged@example.test" >"$W/open-a.out" 2>&1
+expect_grep "the public route throws away an identity header sent by the client" '^open=\[\]$' "$W/open-a.out"
+via_caddy open.example.test / "Cf-Access-Authenticated-User-Email: forged@example.test" >"$W/open-b.out" 2>&1
+expect_grep "and never makes one from the login's own header" '^open=\[\]$' "$W/open-b.out"
+via_caddy echo.example.test / "Cf-Access-Authenticated-User-Email: pat@example.test" >"$W/echo-c.out" 2>&1
+expect_grep "an app behind the login is still told who signed in" '^user=\[pat@example\.test\]$' "$W/echo-c.out"
+f="$(server_fails)"
+[ -z "${f// /}" ] && ok "the server checks pass with a public app at its own name" || bad "the server checks pass with a public app at its own name ($f)"
+rm "$I/caddy/sites/open.caddy"
 
 say "backups: off until the instance says who can read them"
 B=/var/lib/hostit/backup

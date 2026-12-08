@@ -40,6 +40,17 @@
 	}
 }
 
+# A public static app at a name of its own: "import hostit_open NAME PORT" in
+# caddy/sites/NAME.caddy, for an app whose app.conf says
+# HOSTIT_APP_PUBLIC_NAME="yes". Cloudflare is told to ask for no login at that
+# one name, so nobody is signed in here and the identity header is removed,
+# whatever the client sent.
+(hostit_open) {
+	reverse_proxy {args[0]}:{args[1]} {
+		header_up -X-Hostit-User
+	}
+}
+
 # For the container health check only.
 :8081 {
 	bind 127.0.0.1

@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | Internet scanners and bots | No open TCP ports. Login happens at Cloudflare before traffic reaches the server | `outside/10-open-ports`, `outside/40-access-guards-hello` |
 | A hostname added without a login in front | A wildcard Access application that admits only the owner, created before the tunnel carries anything | `outside/50-access-guards-unknown-hosts` |
+| The login switched off for the wrong app | An app is public only if its `app.conf` says so, and then it may hold no data, secrets or settings and has no way out. Its route removes the identity header. At Cloudflare the login is off only for the exact names of those apps | `outside/48-app-logins`, which fails when any other app answers without the login |
 | A stolen GitHub login | The server checks out only commits signed by a key that never sits at GitHub | `server/70-signed-checkouts` |
 | A compromised app container | No published ports, no Docker socket, non-root, read-only root, no capabilities, memory and process limits | `server/40-containers` |
 | One compromised app reaching another app | One internal network per app, shared only with Caddy. Caddy listens only on the tunnel side, so an app cannot ask Caddy for another app either | `server/42-app-networks` |
